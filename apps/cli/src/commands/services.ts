@@ -1,5 +1,9 @@
 import { homedir } from 'node:os';
-import { TraceBackendUnauthorized } from '@traces/core';
+import {
+  findRailwayService,
+  railwayProjectLayout,
+  TraceBackendUnauthorized,
+} from '@traces/core';
 import { Cause, Config, Console, Effect, Option } from 'effect';
 import { Command } from 'effect/cli';
 import {
@@ -18,13 +22,18 @@ import {
   servicesWarnings,
   type TracingCheck,
   type TracingStatus,
+  tracingHeaders,
 } from '#/commands/services-view.ts';
 import {
   type HeaderValue,
   hasLogProvider,
   type LogServiceConfig,
-  otelServiceName,
-  type TracingConfig,
+  queriedServiceName,
+  type RailwayServiceConfig,
+  railwayEnvironmentFor,
+  type TraceSourceConfig,
+  traceSourceName,
+  traceSources,
 } from '#/config.ts';
 import {
   causeMessage,
@@ -33,10 +42,12 @@ import {
   stdoutIsTerminal,
 } from '#/output.ts';
 import {
+  buildTraceBackend,
   globalOptions,
+  type RailwayClientEffect,
   type ResolvedProject,
   resolveProject,
-  resolveTraceBackend,
+  shareRailwayClient,
 } from '#/resolve.ts';
 import { keychainCantPrompt, Secrets } from '#/secrets.ts';
 import { stdoutStyle } from '#/style.ts';
@@ -111,14 +122,17 @@ const headerStatus = (name: string, value: HeaderValue) => {
 
 const CHECK_TIMEOUT_SECONDS = 5;
 
-/** One `listServices` call, run only for a project with `tracing`; every failure becomes a status rather than aborting the command. */
-const checkTracing = (resolved: ResolvedProject) =>
-  resolveTraceBackend(resolved).pipe(
-    Effect.flatMap((backend) =>
-      backend.listServices.pipe(
-        Effect.timeout(`${CHECK_TIMEOUT_SECONDS} seconds`),
-      ),
-    ),
+/** One `listServices` call per trace source; every failure becomes that source's status rather than aborting the command. */
+const checkTracing = (
+  resolved: ResolvedProject,
+  sourceName: string,
+  envFlag: Option.Option<string>,
+  railwayClient: RailwayClientEffect,
+) =>
+  buildTraceBackend(resolved, sourceName, envFlag, railwayClient).pipe(
+    Effect.flatMap((backend) => backend.listServices),
+    // Building a Railway backend makes a network call, so it shares the timeout.
+    Effect.timeout(`${CHECK_TIMEOUT_SECONDS} seconds`),
     Effect.map((services): TracingCheck => ({ status: 'reachable', services })),
     Effect.catch((error) =>
       Effect.succeed<TracingCheck>(
@@ -134,23 +148,76 @@ const checkTracing = (resolved: ResolvedProject) =>
     ),
   );
 
-const tracingStatus = (resolved: ResolvedProject, tracing: TracingConfig) =>
-  Effect.all({
+const tracingStatus = (
+  resolved: ResolvedProject,
+  sourceName: string,
+  tracing: TraceSourceConfig,
+  envFlag: Option.Option<string>,
+  railwayClient: RailwayClientEffect,
+) => {
+  const check = checkTracing(resolved, sourceName, envFlag, railwayClient);
+  if (tracing.provider === 'railway') {
+    return check.pipe(
+      Effect.map(
+        (result): TracingStatus => ({
+          name: sourceName,
+          provider: 'railway',
+          project: tracing.project,
+          environment: railwayEnvironmentFor(tracing, envFlag),
+          check: result,
+        }),
+      ),
+    );
+  }
+  return Effect.all({
     headers: Effect.forEach(
       Object.entries(tracing.headers ?? {}),
       ([name, value]) => headerStatus(name, value),
     ),
-    check: checkTracing(resolved),
+    check,
   }).pipe(
     Effect.map(
       (status): TracingStatus => ({
-        provider: tracing.provider,
+        name: sourceName,
+        provider: 'jaeger',
         url: tracing.url,
         headers: status.headers,
         check: status.check,
       }),
     ),
   );
+};
+
+const fetchRailwayServices = (
+  railwayClient: RailwayClientEffect,
+  project: string,
+) =>
+  railwayClient.pipe(
+    Effect.flatMap((client) => railwayProjectLayout(client, project)),
+    Effect.map((layout) => layout.services),
+    Effect.result,
+  );
+
+type RailwayServices = Effect.Success<ReturnType<typeof fetchRailwayServices>>;
+
+/** One project read per Railway project; a failed read stays a result so the verdict for its services is unknown rather than guessed. */
+const railwayServicesReader = (railwayClient: RailwayClientEffect) => {
+  const reads = new Map<string, RailwayServices>();
+  return (project: string) =>
+    Effect.gen(function* () {
+      const known = reads.get(project);
+      if (known !== undefined) return known;
+      const read = yield* fetchRailwayServices(railwayClient, project);
+      reads.set(project, read);
+      return read;
+    });
+};
+
+/** The service name a Railway trace source files `ref`'s spans under: `config.service` may be an id, the source lists names. */
+const listedRailwayName = (ref: RailwayServiceConfig, read: RailwayServices) =>
+  read._tag === 'Success'
+    ? (findRailwayService(read.success, ref.service)?.name ?? ref.service)
+    : undefined;
 
 export const servicesOptions = { ...globalOptions };
 
@@ -161,18 +228,26 @@ export const servicesCommand = Command.make(
     Effect.gen(function* () {
       const resolved = yield* resolveProject(args);
       const mode = outputMode(args.json);
-      const tracing =
-        resolved.project.tracing === undefined
+      const declaredSources = traceSources(resolved.project.tracing);
+      const railwayClient = yield* shareRailwayClient(resolved);
+      const readRailwayServices = railwayServicesReader(railwayClient);
+      // Built one after another: building may read the keychain.
+      const tracing = yield* Effect.forEach(
+        Object.entries(declaredSources),
+        ([name, config]) =>
+          tracingStatus(resolved, name, config, args.env, railwayClient),
+      );
+      const reportedBy = new Map(
+        tracing.flatMap((source) =>
+          source.check.status === 'reachable'
+            ? [[source.name, source.check.services] as const]
+            : [],
+        ),
+      );
+      const inSource = (sourceName: string | undefined, otelService: string) =>
+        sourceName === undefined
           ? undefined
-          : yield* tracingStatus(resolved, resolved.project.tracing);
-      const jaegerServices =
-        tracing?.check.status === 'reachable'
-          ? tracing.check.services
-          : undefined;
-      const inJaeger = (otelService: string) =>
-        jaegerServices === undefined
-          ? undefined
-          : jaegerServices.includes(otelService);
+          : reportedBy.get(sourceName)?.includes(otelService);
       const authCache = new Map<string, AuthStatus>();
       const services: Array<ServiceEntry> = [];
       const authChecks: Array<{
@@ -180,15 +255,38 @@ export const servicesCommand = Command.make(
         readonly auth: AuthStatus;
       }> = [];
       for (const [service, ref] of Object.entries(resolved.project.services)) {
-        const found = inJaeger(otelServiceName(service, ref));
+        const sourceName = traceSourceName(resolved.project.tracing, ref);
+        const sourceProvider =
+          sourceName === undefined
+            ? undefined
+            : declaredSources[sourceName]?.provider;
+        const configured = queriedServiceName(service, ref, sourceProvider);
+        const railwayRef =
+          hasLogProvider(ref) && ref.provider === 'railway' ? ref : undefined;
+        // A Railway trace source lists service names while `service` may be an id (its `service=` filter takes either), so a name the source lacks is retried as the name behind that id.
+        const listedName =
+          railwayRef !== undefined &&
+          sourceProvider === 'railway' &&
+          ref.otelService === undefined &&
+          inSource(sourceName, configured) === false
+            ? listedRailwayName(
+                railwayRef,
+                yield* readRailwayServices(railwayRef.project),
+              )
+            : configured;
+        const found =
+          listedName === undefined
+            ? undefined
+            : inSource(sourceName, listedName);
         const entry: ServiceEntry = {
           service,
           ...(hasLogProvider(ref) ? { provider: ref.provider } : {}),
           ref,
-          ...(tracing === undefined && ref.otelService === undefined
+          ...(tracing.length === 0 && ref.otelService === undefined
             ? {}
-            : { otelService: otelServiceName(service, ref) }),
-          ...(found === undefined ? {} : { otelInJaeger: found }),
+            : { otelService: listedName ?? configured }),
+          ...(sourceName === undefined ? {} : { traceSource: sourceName }),
+          ...(found === undefined ? {} : { otelInSource: found }),
         };
         services.push(entry);
         if (!hasLogProvider(ref)) continue;
@@ -197,7 +295,7 @@ export const servicesCommand = Command.make(
         let auth = authCache.get(authKey);
         if (auth === undefined) {
           auth = yield* ref.provider === 'railway'
-            ? railwayAuthStatus(resolved, ref.project)
+            ? railwayAuthStatus(resolved, ref.project, railwayClient)
             : vercelAuthStatus;
           authCache.set(authKey, auth);
         }
@@ -213,11 +311,11 @@ export const servicesCommand = Command.make(
         home: homedir(),
         services,
         providers,
-        ...(tracing === undefined ? {} : { tracing }),
+        tracing,
         warnings: servicesWarnings({
           secretsFile: secrets.filePath,
           fileStatus: yield* secrets.fileStatus,
-          headers: tracing?.headers ?? [],
+          headers: tracing.flatMap(tracingHeaders),
           providers,
         }),
       };
@@ -232,7 +330,7 @@ export const servicesCommand = Command.make(
     'matched project, services, provider auth status',
   ),
   Command.withDescription(
-    "Show the project matched for the current directory (the repo's traces.json, else the global config), its services, whether each provider is authenticated, and the tracing setup (URL, header secrets, otelService) with a live reachability check of the tracing URL.",
+    "Show the project matched for the current directory (the repo's traces.json, else the global config), its services, whether each provider is authenticated, and the tracing setup (each trace source's URL and header secrets, each service's source and otelService) with a live reachability check of every trace source.",
   ),
   Command.withExamples([
     { command: 'traces services' },

@@ -5,7 +5,9 @@ import {
   type HeaderValue,
   type LogServiceConfig,
   RepoConfigSchema,
+  type TraceSourceConfig,
   type TracingConfig,
+  traceSources,
 } from '#/config.ts';
 import { UsageError } from '#/errors.ts';
 
@@ -186,7 +188,7 @@ export const buildTracing = (
           hint: 'pass --jaeger-url <url> as well, or drop the header',
         });
       }
-      return Option.none<TracingConfig>();
+      return Option.none<TraceSourceConfig>();
     }
     const headers = new Map<string, HeaderValue>();
     for (const flag of headerFlags) {
@@ -199,7 +201,7 @@ export const buildTracing = (
       }
       headers.set(name, value);
     }
-    return Option.some<TracingConfig>({
+    return Option.some<TraceSourceConfig>({
       provider: 'jaeger',
       url: url.value,
       ...(headerFlags.length === 0
@@ -223,10 +225,12 @@ export const validateRepoConfig = (candidate: unknown) =>
   );
 
 export const keychainSecrets = (tracing: TracingConfig | undefined) =>
-  tracing?.headers === undefined
-    ? []
-    : Object.values(tracing.headers).flatMap((value) =>
-        typeof value === 'object' && 'keychain' in value
-          ? [value.keychain]
-          : [],
-      );
+  Object.values(traceSources(tracing)).flatMap((source) =>
+    source.provider === 'jaeger'
+      ? Object.values(source.headers ?? {}).flatMap((value) =>
+          typeof value === 'object' && 'keychain' in value
+            ? [value.keychain]
+            : [],
+        )
+      : [],
+  );

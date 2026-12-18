@@ -11,7 +11,7 @@ Flags and examples: `traces <command> --help`. Deeper topics are listed under Re
 
 ## Resolution
 
-The project comes from the repo's `traces.json` (found walking up from the cwd to the git root; `traces init` writes it), else the cwd's git remote or path is matched against the global config; `--project <name>` skips `traces.json` and picks from the global config. The service is the positional argument, and may be omitted when the project has exactly one (`traces errors` without one covers all services). A Railway service the config doesn't list is looked up by id or name in every Railway project the config uses; if it exists in exactly one, that one is used. When only the environment differs (one project, several environments), pass `--env <name>`. Global flags may come before the command. Run `traces services` to see what matched and whether each provider is authenticated. Railway services need `railway.auth` in the config: a token (`{"keychain"}` or `{"env"}`, recommended for agents; over SSH or headless the keychain cannot prompt, so the user stores it with `traces secret set <name> --insecure-storage`) or `"cli"` for the logged-in `railway` CLI; see the config reference.
+The project comes from the repo's `traces.json` (found walking up from the cwd to the git root; `traces init` writes it), else the cwd's git remote or path is matched against the global config; `--project <name>` skips `traces.json` and picks from the global config. The service is the positional argument, and may be omitted when the project has exactly one (`traces errors` without one covers all services). A Railway service the config doesn't list is looked up by id or name in every Railway project the config uses; if it exists in exactly one, that one is used. When only the environment differs (one project, several environments), pass `--env <name>`. Global flags may come before the command. A project with several trace sources binds each service to one with `"tracing": "<source>"`; `spans` and `errors` read that source, `trace <id>` asks them all. Run `traces services` to see what matched, whether each provider and trace source is authenticated and reachable, and which source each service reads. Railway services need `railway.auth` in the config: a token (`{"keychain"}` or `{"env"}`, recommended for agents; over SSH or headless the keychain cannot prompt, so the user stores it with `traces secret set <name> --insecure-storage`) or `"cli"` for the logged-in `railway` CLI; see the config reference.
 
 Global flags (not on `init` or `secret`; `skills` takes only `--json`): `--project <name>`, `--env <name>` (Railway environment name, or Vercel target: production | preview), `--config <path>`, `--json`.
 
@@ -24,8 +24,8 @@ Global flags (not on `init` or `secret`; `skills` takes only `--json`): `--proje
 | `traces logs [service]` | runtime logs, oldest to newest (also `--build`, `--http`) |
 | `traces deploys [service]` | deployments: status, commit sha, branch, time, url |
 | `traces errors [service]` | error logs and error spans grouped by fingerprint, most frequent first |
-| `traces spans [service]` | search traces of a service in Jaeger, oldest to newest |
-| `traces trace <traceId>` | show one trace as a span tree from Jaeger |
+| `traces spans [service]` | search traces of a service in its trace source, oldest to newest |
+| `traces trace <traceId>` | show one trace as a span tree, merged across the project's trace sources (`--source <name>` narrows) |
 | `traces secret set\|delete <name>` | store or remove a secret (tracing headers, the Railway token); `--insecure-storage` for SSH or headless |
 
 ## Recipes
@@ -51,6 +51,6 @@ Global flags (not on `init` or `secret`; `skills` takes only `--json`): `--proje
 Load one with `traces skills get core --file references/<name>.md`, or all of them after this page with `traces skills get core --full`.
 
 - `config`: the config file, project matching, services, and how provider credentials and tracing headers are set up
-- `tracing`: Jaeger tracing: `tracing.url`, service names, attribute search, error detection from spans
+- `tracing`: Jaeger and Railway trace sources: one or several per project, binding a service to its source, what `spans`/`errors` (one source) and `trace` (stitched) show, `tracing.url`, service names, attribute search, error detection from spans
 - `output`: stdout text vs `--json`, stderr, exit codes, pagination, limits and provider retention
 - `commands`: per-command output fields and notes for every command

@@ -5,9 +5,9 @@ export type {
 export { TraceBackend } from './backend.js';
 
 export {
-  JaegerBadResponse,
-  JaegerUnreachable,
+  TraceBackendBadResponse,
   TraceBackendUnauthorized,
+  TraceBackendUnreachable,
   TraceNotFound,
 } from './errors.js';
 export {
@@ -88,6 +88,7 @@ export { pageBackwards } from './logs/paging.js';
 export { Provider } from './logs/provider.js';
 export {
   checkRailwayAccess,
+  findRailwayService,
   makeRailwayCliClient,
   makeRailwayHttpClient,
   makeRailwaySource,
@@ -98,6 +99,7 @@ export {
   type RailwayClient,
   railwayLinkedProject,
   railwayProjectLayout,
+  resolveRailwayEnvironmentId,
 } from './logs/railway/index.js';
 export type { LogSource } from './logs/source.js';
 export {
@@ -160,5 +162,13 @@ export {
   toTraceCursor,
   traceFetchSize,
 } from './traces/paging.js';
+export { makeRailwayTraceBackend } from './traces/railway/index.js';
 export type { SpanKind } from './traces/span-rows.js';
 export { normalizeSpanKind, SpanRow, toSpanRows } from './traces/span-rows.js';
+export type {
+  StitchedTrace,
+  StitchFailure,
+  StitchOutcome,
+  StitchSource,
+} from './traces/stitch.js';
+export { stitchResult, stitchTrace } from './traces/stitch.js';

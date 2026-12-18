@@ -3,9 +3,10 @@ import type { AuthStatus } from '#/auth-status.ts';
 import {
   hasLogProvider,
   type LogServiceConfig,
-  otelServiceName,
+  queriedServiceName,
   railwayEnvironmentOf,
   type ServiceConfig,
+  type TraceSourceConfig,
 } from '#/config.ts';
 import type { ConfigSource, ResolvedProject } from '#/resolve.ts';
 import type { SecretStore } from '#/secrets.ts';
@@ -46,22 +47,45 @@ export type TracingCheck =
   | { readonly status: 'unauthorized' }
   | { readonly status: 'error'; readonly detail: string };
 
-export interface TracingStatus {
-  readonly provider: 'jaeger';
-  readonly url: string;
-  readonly headers: ReadonlyArray<HeaderStatus>;
-  readonly check: TracingCheck;
-}
+/** One trace source and what the check found; each provider adds its own fields to the `--json` entry. */
+export type TracingStatus =
+  | {
+      readonly name: string;
+      readonly provider: 'jaeger';
+      readonly url: string;
+      readonly headers: ReadonlyArray<HeaderStatus>;
+      readonly check: TracingCheck;
+    }
+  | {
+      readonly name: string;
+      readonly provider: 'railway';
+      readonly project: string;
+      /** The environment the check ran against: `--env`, else the config's, else Railway's default. */
+      readonly environment: string;
+      readonly check: TracingCheck;
+    };
+
+export const tracingHeaders = (
+  tracing: TracingStatus,
+): ReadonlyArray<HeaderStatus> =>
+  tracing.provider === 'jaeger' ? tracing.headers : [];
+
+const tracingScope = (tracing: TracingStatus): string =>
+  tracing.provider === 'jaeger'
+    ? tracing.url
+    : `${tracing.project} (${tracing.environment})`;
 
 export interface ServiceEntry {
   readonly service: string;
   /** Absent for trace-only services. */
   readonly provider?: 'vercel' | 'railway';
   readonly ref: ServiceConfig;
-  /** The Jaeger service name; set only when the project has tracing or the entry names one. */
+  /** The service name its trace source knows it by; set only when the project has tracing or the entry names one. */
   readonly otelService?: string;
-  /** Set only when the tracing check reached Jaeger: whether it reports `otelService`. */
-  readonly otelInJaeger?: boolean;
+  /** The trace source this service reads from; set only when the project has tracing. */
+  readonly traceSource?: string;
+  /** Set only when the check reached the service's trace source: whether it reports `otelService`. */
+  readonly otelInSource?: boolean;
 }
 
 /** One credential check: a Railway project, or a Vercel team or project. */
@@ -80,7 +104,8 @@ export type ServicesView = {
   readonly home: string;
   readonly services: ReadonlyArray<ServiceEntry>;
   readonly providers: ReadonlyArray<ProviderEntry>;
-  readonly tracing?: TracingStatus;
+  /** One status per declared trace source; empty when the project has no `tracing`. */
+  readonly tracing: ReadonlyArray<TracingStatus>;
   readonly warnings: ReadonlyArray<ServicesWarning>;
 };
 
@@ -185,7 +210,7 @@ export const servicesDocument = (view: ServicesView) => ({
   matchedBy: view.matchedBy,
   services: view.services,
   providers: view.providers,
-  ...(view.tracing === undefined ? {} : { tracing: view.tracing }),
+  ...(view.tracing.length === 0 ? {} : { tracing: view.tracing }),
   warnings: view.warnings,
 });
 
@@ -270,15 +295,25 @@ const railwayProjectOf = (ref: LogServiceConfig, terminal: boolean): string => {
   return terminal ? ref.project.slice(0, PROJECT_ID_PREFIX) : ref.project;
 };
 
+const providerOfSource = (
+  view: ServicesView,
+  sourceName: string | undefined,
+): TraceSourceConfig['provider'] | undefined =>
+  view.tracing.find((source) => source.name === sourceName)?.provider;
+
 const servicesSection = (
   view: ServicesView,
   style: Style,
   terminal: boolean,
 ): string => {
-  const reported =
-    view.tracing?.check.status === 'reachable'
-      ? view.tracing.check.services
-      : undefined;
+  const reportedBy = new Map(
+    view.tracing.flatMap((source) =>
+      source.check.status === 'reachable'
+        ? [[source.name, source.check.services] as const]
+        : [],
+    ),
+  );
+  const showSource = view.tracing.length > 1;
   const logRefs = view.services.flatMap((record) =>
     hasLogProvider(record.ref) ? [record.ref] : [],
   );
@@ -327,11 +362,16 @@ const servicesSection = (
   };
 
   const traces = (record: ServiceEntry): Cell | undefined => {
-    if (reported === undefined) return undefined;
-    const otel = otelServiceName(record.service, record.ref);
-    if (!reported.includes(otel)) {
+    if (record.otelInSource === undefined) return undefined;
+    if (!record.otelInSource) {
       const text = '– no spans';
       return cell(text, style.dim(text));
+    }
+    const otel = record.otelService;
+    if (otel === undefined) {
+      throw new Error(
+        `service "${record.service}" is in its trace source but has no otelService`,
+      );
     }
     const alias = otel === record.service ? '' : ` ${otel}`;
     return cell(`✓${alias}`, `${style.green('✓')}${alias}`);
@@ -341,11 +381,25 @@ const servicesSection = (
   const headerRow = [
     headerCell('SERVICE'),
     headerCell(targetOf('PROVIDER', PROJECT_HEADER, 'ENV')),
-    ...(reported === undefined ? [] : [headerCell('TRACES')]),
+    ...(showSource ? [headerCell('SOURCE')] : []),
+    ...(reportedBy.size === 0 ? [] : [headerCell('TRACES')]),
   ];
 
+  const sourceCell = (record: ServiceEntry): Cell => {
+    if (record.traceSource === undefined) {
+      throw new Error(
+        `service "${record.service}" has no trace source but the project declares several`,
+      );
+    }
+    return cell(record.traceSource);
+  };
+
   const rows = view.services.map((record) => {
-    const row = [cell(record.service), target(record)];
+    const row = [
+      cell(record.service),
+      target(record),
+      ...(showSource ? [sourceCell(record)] : []),
+    ];
     const tracesCell = traces(record);
     return tracesCell === undefined ? row : [...row, tracesCell];
   });
@@ -429,15 +483,15 @@ const checkPart = (check: TracingCheck, style: Style): Cell => {
   return cell(text, style.red(text));
 };
 
-const jaegerLine = (
+const traceSourceLine = (
   tracing: TracingStatus,
   view: ServicesView,
   style: Style,
 ) => {
-  const headers = tracing.headers.map((header) =>
+  const headers = tracingHeaders(tracing).map((header) =>
     describeHeader(header, style),
   );
-  const blocked = tracing.headers.some(
+  const blocked = tracingHeaders(tracing).some(
     (header) => header.source !== 'literal' && header.status !== 'present',
   );
   // A missing or unreadable secret is why the check errored; the header part already says so.
@@ -460,8 +514,10 @@ const jaegerLine = (
   ];
   if (tracing.check.status === 'reachable') {
     const mapped = new Set(
-      view.services.map((record) =>
-        otelServiceName(record.service, record.ref),
+      view.services.flatMap((record) =>
+        record.traceSource === tracing.name
+          ? [queriedServiceName(record.service, record.ref, tracing.provider)]
+          : [],
       ),
     );
     const unmapped = tracing.check.services.filter(
@@ -475,8 +531,12 @@ const jaegerLine = (
       );
     }
   }
+  const scope =
+    view.tracing.length > 1
+      ? `${tracing.name}: ${tracingScope(tracing)}`
+      : tracingScope(tracing);
   return {
-    cells: [cell('jaeger'), cell(tracing.url), status],
+    cells: [cell(tracing.provider), cell(scope), status],
     extra,
   } satisfies ProviderLine;
 };
@@ -484,9 +544,7 @@ const jaegerLine = (
 const providersSection = (view: ServicesView, style: Style) => {
   const lines = [
     ...accountLines(view, style),
-    ...(view.tracing === undefined
-      ? []
-      : [jaegerLine(view.tracing, view, style)]),
+    ...view.tracing.map((source) => traceSourceLine(source, view, style)),
   ];
   if (lines.length === 0) return undefined;
   const aligned = align(lines.map((line) => line.cells));

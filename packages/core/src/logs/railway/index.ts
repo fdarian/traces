@@ -8,4 +8,9 @@ export {
   mapRailwayLog,
   mapRailwayStatus,
 } from './normalize.js';
-export { makeRailwaySource, RAILWAY_RETENTION_NOTE } from './source.js';
+export {
+  findRailwayService,
+  makeRailwaySource,
+  RAILWAY_RETENTION_NOTE,
+  resolveRailwayEnvironmentId,
+} from './source.js';

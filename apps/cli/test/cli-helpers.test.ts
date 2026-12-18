@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import {
   type Deployment,
-  JaegerBadResponse,
   type LogRecord,
   ProviderAuthError,
   ProviderNotFound,
   ProviderToolMissing,
+  TraceBackendBadResponse,
 } from '@traces/core';
 import { Cause, Console, Context, Effect, Exit, Schema } from 'effect';
 import { CliError, type CliOutput, type HelpDoc } from 'effect/cli';
@@ -216,7 +216,7 @@ describe('renderError', () => {
     expect(rendered.code).toBe(EXIT_CODES.usage);
   });
 
-  describe('JaegerBadResponse', () => {
+  describe('TraceBackendBadResponse', () => {
     const badResponse = (
       fields: {
         status: number;
@@ -226,7 +226,7 @@ describe('renderError', () => {
       cause: unknown = new Error('Expected a valid JSON string'),
     ) =>
       renderError(
-        new JaegerBadResponse({
+        new TraceBackendBadResponse({
           cause,
           ...fields,
         }),
@@ -255,7 +255,7 @@ describe('renderError', () => {
       ['by body', undefined, '<!DOCTYPE html><html>'],
     ])('an HTML page is recognised %s', (_label, contentType, body) => {
       expect(badResponse({ status: 200, contentType, body }).hint).toBe(
-        'the URL serves a web page, not the Jaeger API; point `tracing.url` at the Jaeger query host',
+        'the URL serves a web page, not a trace API; point the trace source `url` at the query host (for Jaeger, its query service)',
       );
     });
 
@@ -266,7 +266,7 @@ describe('renderError', () => {
           contentType: 'text/html',
           body: '<html>Moved</html>',
         }).hint,
-      ).toBe('the URL redirects; use the final URL as tracing.url');
+      ).toBe('the URL redirects; use the final URL as the trace source url');
     });
 
     describe('a response that decoded only partway', () => {
@@ -289,13 +289,13 @@ describe('renderError', () => {
           decodeFailure({ summaries: [{ traceId: 1 }] }),
         ).hint;
         expect(hint).toBe(
-          "the backend answered like Jaeger /api/v3 but a field didn't match what traces expects; likely a traces bug, please report it with the error above",
+          "the backend answered like a trace API but a field didn't match what traces expects; likely a traces bug, please report it with the error above",
         );
       });
 
       test('a mismatch at the root keeps the generic hint', () => {
         expect(badResponse(json, decodeFailure([])).hint).toBe(
-          'the URL may not point at a Jaeger v2 query service (/api/v3)',
+          'the URL may not point at the trace backend (Jaeger v2 serves /api/v3)',
         );
       });
 
@@ -305,7 +305,7 @@ describe('renderError', () => {
           decodeFailure({ summaries: [{ traceId: 1 }] }),
         ).hint;
         expect(hint).toBe(
-          'the URL may not point at a Jaeger v2 query service (/api/v3)',
+          'the URL may not point at the trace backend (Jaeger v2 serves /api/v3)',
         );
       });
     });
@@ -317,7 +317,9 @@ describe('renderError', () => {
           contentType: 'application/json',
           body: '{}',
         }).hint,
-      ).toBe('the URL may not point at a Jaeger v2 query service (/api/v3)');
+      ).toBe(
+        'the URL may not point at the trace backend (Jaeger v2 serves /api/v3)',
+      );
     });
   });
 

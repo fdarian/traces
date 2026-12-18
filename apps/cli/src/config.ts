@@ -13,13 +13,17 @@ const Identifier = Schema.String.check(
 
 const NonEmpty = Schema.NonEmptyString;
 
-const OtelService = { otelService: Schema.optional(NonEmpty) };
+/** `tracing` names one of the project's trace sources; optional when the project has one. */
+const ServiceTraceFields = {
+  otelService: Schema.optional(NonEmpty),
+  tracing: Schema.optional(Identifier),
+};
 
 const VercelService = Schema.Struct({
   provider: Schema.Literal('vercel'),
   project: NonEmpty,
   team: Schema.optional(NonEmpty),
-  ...OtelService,
+  ...ServiceTraceFields,
 });
 
 const RailwayService = Schema.Struct({
@@ -27,11 +31,14 @@ const RailwayService = Schema.Struct({
   project: NonEmpty,
   service: NonEmpty,
   environment: Schema.optional(NonEmpty),
-  ...OtelService,
+  ...ServiceTraceFields,
 });
 
 /** No `provider`: logs and deploys reject it, only the trace commands use it. */
-const TraceOnlyService = Schema.Struct({ otelService: NonEmpty });
+const TraceOnlyService = Schema.Struct({
+  ...ServiceTraceFields,
+  otelService: NonEmpty,
+});
 
 const ServiceConfig = Schema.Union([
   VercelService,
@@ -70,11 +77,30 @@ const RailwayAuth = Schema.Union([SecretRef, Schema.Literal('cli')]);
 /** A literal or a `SecretRef`. */
 const HeaderValue = Schema.Union([NonEmpty, SecretRef]);
 
-const TracingConfig = Schema.Struct({
+const JaegerSource = Schema.Struct({
   provider: Schema.Literal('jaeger'),
   url: AbsoluteHttpUrl,
   headers: Schema.optional(Schema.Record(HeaderName, HeaderValue)),
 });
+
+/** Reads Railway's own span store; auth is the project's `railway.auth`, and `environment` (name or id) defaults like a Railway service's. */
+const RailwayTraceSource = Schema.Struct({
+  provider: Schema.Literal('railway'),
+  project: NonEmpty,
+  environment: Schema.optional(NonEmpty),
+});
+
+const TraceSource = Schema.Union([JaegerSource, RailwayTraceSource]);
+
+/** A single source (`provider` is a string) or a map of named sources. */
+const TracingConfig = Schema.Union([
+  TraceSource,
+  Schema.Record(Identifier, TraceSource).check(
+    Schema.makeFilter((sources) => Object.keys(sources).length > 0, {
+      message: 'tracing needs at least one source',
+    }),
+  ),
+]);
 
 const ProjectPath = NonEmpty.check(
   Schema.makeFilter((path) => path.startsWith('/') || path.startsWith('~/'), {
@@ -98,16 +124,61 @@ const projectFields = {
   ),
 };
 
-/** What commands read from a project; the global config adds a matcher on top, the repo file does not need one. */
-const ProjectSettings = Schema.Struct(projectFields);
+const bindingIssues = (project: {
+  readonly tracing?: TracingConfig | undefined;
+  readonly services: Readonly<Record<string, ServiceConfig>>;
+}): Schema.FilterOutput => {
+  const declared = Object.keys(traceSources(project.tracing));
+  const names = declared.map((name) => `\`${name}\``).join(', ');
+  const issues = Object.entries(project.services).flatMap(
+    ([service, config]): Schema.FilterIssue[] => {
+      const path = ['services', service, 'tracing'];
+      if (config.tracing === undefined) {
+        return declared.length > 1
+          ? [
+              {
+                path,
+                issue: `service "${service}" must name its trace source with \`tracing\`; the project declares ${names}`,
+              },
+            ]
+          : [];
+      }
+      if (declared.length === 0) {
+        return [
+          {
+            path,
+            issue: `service "${service}" sets \`tracing\` but the project has no \`tracing\` sources`,
+          },
+        ];
+      }
+      return declared.includes(config.tracing)
+        ? []
+        : [
+            {
+              path,
+              issue: `service "${service}" names trace source "${config.tracing}", which the project does not declare (declared: ${names})`,
+            },
+          ];
+    },
+  );
+  return issues.length === 0 ? undefined : issues;
+};
 
-const ProjectConfig = Schema.Struct({ matcher: Matcher, ...projectFields });
+const bound = Schema.makeFilter(bindingIssues);
+
+/** What commands read from a project; the global config adds a matcher on top, the repo file does not need one. */
+const ProjectSettings = Schema.Struct(projectFields).check(bound);
+
+const ProjectConfig = Schema.Struct({
+  matcher: Matcher,
+  ...projectFields,
+}).check(bound);
 
 export const RepoConfigSchema = Schema.Struct({
   $schema: Schema.optional(Schema.String),
   name: Schema.optional(Identifier),
   ...projectFields,
-});
+}).check(bound);
 
 export const TracesConfigSchema = Schema.Struct({
   projects: Schema.Record(Identifier, ProjectConfig),
@@ -118,6 +189,9 @@ export type ProjectConfig = typeof ProjectConfig.Type;
 export type ProjectSettings = typeof ProjectSettings.Type;
 export type RepoConfig = typeof RepoConfigSchema.Type;
 export type ServiceConfig = typeof ServiceConfig.Type;
+export type TraceSourceConfig = typeof TraceSource.Type;
+export type JaegerSourceConfig = typeof JaegerSource.Type;
+export type RailwayTraceSourceConfig = typeof RailwayTraceSource.Type;
 export type TracingConfig = typeof TracingConfig.Type;
 export type HeaderValue = typeof HeaderValue.Type;
 export type SecretRef = typeof SecretRef.Type;
@@ -133,15 +207,68 @@ export type RailwayServiceConfig = Extract<
 >;
 
 /** Railway's own default, used when the config entry names no environment. */
-export const railwayEnvironmentOf = (config: RailwayServiceConfig): string =>
-  config.environment ?? 'production';
+export const railwayEnvironmentOf = (config: {
+  readonly environment?: string | undefined;
+}): string => config.environment ?? 'production';
+
+/** The global `--env` flag wins over the config entry's environment. */
+export const railwayEnvironmentFor = (
+  config: { readonly environment?: string | undefined },
+  envFlag: Option.Option<string>,
+): string =>
+  Option.isSome(envFlag) ? envFlag.value : railwayEnvironmentOf(config);
 
 export const hasLogProvider = (
   config: ServiceConfig,
 ): config is LogServiceConfig => 'provider' in config;
 
-export const otelServiceName = (name: string, config: ServiceConfig) =>
-  config.otelService ?? name;
+/**
+ * The service name a trace source is queried by. `otelService` wins; a Railway service read
+ * from a Railway trace source defaults to its Railway service name, which is what that source
+ * files its spans under, instead of the config key.
+ */
+export const queriedServiceName = (
+  name: string,
+  config: ServiceConfig,
+  sourceProvider: TraceSourceConfig['provider'] | undefined,
+) => {
+  if (config.otelService !== undefined) return config.otelService;
+  if (
+    sourceProvider === 'railway' &&
+    hasLogProvider(config) &&
+    config.provider === 'railway'
+  ) {
+    return config.service;
+  }
+  return name;
+};
+
+/** Name the single form gets once normalized into a source map. */
+export const DEFAULT_TRACE_SOURCE = 'default';
+
+/** The project's trace sources by name; the single form becomes one source named `default`. */
+export function traceSources(
+  tracing: TracingConfig | undefined,
+): Readonly<Record<string, TraceSourceConfig>> {
+  if (tracing === undefined) return {};
+  return isSingleSource(tracing)
+    ? { [DEFAULT_TRACE_SOURCE]: tracing }
+    : tracing;
+}
+
+const isSingleSource = (tracing: TracingConfig): tracing is TraceSourceConfig =>
+  typeof tracing.provider === 'string';
+
+/** The source a service reads traces from: the one it names, else the project's only one. `undefined` when the project has no `tracing`. */
+export const traceSourceName = (
+  tracing: TracingConfig | undefined,
+  config: ServiceConfig,
+): string | undefined => {
+  if (config.tracing !== undefined) return config.tracing;
+  const declared = Object.keys(traceSources(tracing));
+  return declared.length === 1 ? declared[0] : undefined;
+};
+
 export type ProjectMatcher = typeof Matcher.Type;
 
 const ConfigJson = Schema.fromJsonString(TracesConfigSchema);

@@ -15,12 +15,13 @@ import { EnvVarMissing, UsageError } from '#/errors.ts';
 import { EXIT_CODES, renderError } from '#/output.ts';
 import {
   buildSource,
+  buildTraceBackend,
   type ResolvedProject,
   requireLogProvider,
   resolveErrorScope,
   resolveHeaders,
   resolveRailwayClient,
-  resolveTraceBackend,
+  shareRailwayClient,
 } from '#/resolve.ts';
 import { SecretMissing, SecretStoreError, Secrets } from '#/secrets.ts';
 
@@ -148,12 +149,23 @@ const resolvedProject = (
   },
 });
 
-describe('resolveTraceBackend', () => {
+describe('buildTraceBackend', () => {
+  const jaegerOnlyClient = resolveRailwayClient(resolvedProject(undefined));
+
   test('a project without tracing is a usage error naming the project and config', async () => {
     const result = await Effect.runPromise(
-      resolveTraceBackend(resolvedProject(undefined)).pipe(
+      buildTraceBackend(
+        resolvedProject(undefined),
+        'default',
+        Option.none(),
+        jaegerOnlyClient,
+      ).pipe(
         Effect.provide(
-          Layer.mergeAll(fakeSecrets({}).layer, FetchHttpClient.layer),
+          Layer.mergeAll(
+            fakeSecrets({}).layer,
+            FetchHttpClient.layer,
+            BunServices.layer,
+          ),
         ),
         Effect.result,
       ),
@@ -171,15 +183,22 @@ describe('resolveTraceBackend', () => {
 
   test('a missing header secret fails before any request', async () => {
     const result = await Effect.runPromise(
-      resolveTraceBackend(
+      buildTraceBackend(
         resolvedProject({
           provider: 'jaeger',
           url: 'https://j.example.com',
           headers: { 'X-API-Key': { keychain: 'app.jaeger' } },
         }),
+        'default',
+        Option.none(),
+        jaegerOnlyClient,
       ).pipe(
         Effect.provide(
-          Layer.mergeAll(fakeSecrets({}).layer, FetchHttpClient.layer),
+          Layer.mergeAll(
+            fakeSecrets({}).layer,
+            FetchHttpClient.layer,
+            BunServices.layer,
+          ),
         ),
         Effect.result,
       ),
@@ -192,17 +211,21 @@ describe('resolveTraceBackend', () => {
 
   test('builds a backend when every header resolves', async () => {
     const backend = await Effect.runPromise(
-      resolveTraceBackend(
+      buildTraceBackend(
         resolvedProject({
           provider: 'jaeger',
           url: 'https://j.example.com/~/jaeger',
           headers: { 'X-API-Key': { keychain: 'app.jaeger' } },
         }),
+        'default',
+        Option.none(),
+        jaegerOnlyClient,
       ).pipe(
         Effect.provide(
           Layer.mergeAll(
             fakeSecrets({ 'app.jaeger': 'tok' }).layer,
             FetchHttpClient.layer,
+            BunServices.layer,
           ),
         ),
       ),
@@ -633,6 +656,25 @@ describe('railway client resolution', () => {
     expect(http).toEqual([]);
   });
 
+  test('a shared client reads the token once however many times it is built', async () => {
+    const secrets = fakeSecrets({ 'app.railway': 'rw-token' });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* shareRailwayClient(
+          railwayProject({ auth: { keychain: 'app.railway' } }),
+        );
+        yield* client;
+        yield* client;
+        yield* client;
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(secrets.layer, fakeRailwayHttp(), fakeRailwayCli()),
+        ),
+      ),
+    );
+    expect(secrets.reads).toEqual(['app.railway']);
+  });
+
   test('a Railway service without railway.auth fails with both options and never reads the keychain', async () => {
     const secrets = fakeSecrets({});
     const resolved = railwayProject(undefined);
@@ -687,7 +729,11 @@ describe('railwayAuthStatus', () => {
     },
   ) =>
     Effect.runPromise(
-      railwayAuthStatus(resolved, 'proj-1').pipe(
+      railwayAuthStatus(
+        resolved,
+        'proj-1',
+        resolveRailwayClient(resolved),
+      ).pipe(
         Effect.provide(
           Layer.mergeAll(
             layers.secrets ?? fakeSecrets({}).layer,

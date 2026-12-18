@@ -114,7 +114,7 @@ export const Cursor = Schema.Union([
     after: Schema.String,
   }),
   Schema.Struct({
-    kind: Schema.Literal('jaeger-time'),
+    kind: Schema.Literal('trace-time'),
     since: Schema.Number,
     before: Schema.String,
     seen: Schema.Array(Schema.String),

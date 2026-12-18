@@ -10,6 +10,7 @@ import {
 } from '@traces/core';
 import { Console, Effect, Option } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
+import { traceSources } from '#/config.ts';
 import {
   baselineKey,
   baselineText,
@@ -93,7 +94,7 @@ export const formatGroup = (
 
 export interface ErrorGroupRecord extends ErrorGroup {
   readonly provider: string;
-  /** Absent for trace groups: Jaeger has no environment. */
+  /** Absent for trace groups: a trace source has no environment. */
   readonly environment?: string;
   readonly hint: string;
   /** True when a cap was hit, so counts undercount. */
@@ -158,6 +159,13 @@ export const errorsCommand = Command.make('errors', errorsOptions, (args) =>
       : undefined;
     if (when._tag === 'instant') yield* requireWindow(when.at, until, now);
     const scope = yield* resolveErrorScope(args, args.service, args.source);
+    const multipleSources =
+      Object.keys(traceSources(scope.resolved.project.tracing)).length > 1;
+    const traceProviders = new Map(
+      (scope.traces?.services ?? []).map(
+        (service) => [service.name, service.source.provider] as const,
+      ),
+    );
 
     // Each service anchors on its own latest ready deploy, so its window is settled before either side reads.
     const prepareTargets = new Map(
@@ -251,86 +259,124 @@ export const errorsCommand = Command.make('errors', errorsOptions, (args) =>
         );
       }
       if (scannable.length === 0) return [];
-      const backendResult = yield* traceScope.backend.pipe(Effect.result);
-      if (backendResult._tag === 'Failure') {
-        return [
-          {
-            _tag: 'failed' as const,
-            label: 'tracing',
-            error: backendResult.failure,
-          },
-        ];
-      }
-      const backend = backendResult.success;
-      const getTrace = memoizeGetTrace(backend);
-      const scan = (
-        service: (typeof scannable)[number],
-        window: { readonly since: Date; readonly until: Date },
-      ) =>
-        scanTraceErrors({
-          backend,
-          getTrace,
-          service: service.name,
-          otelService: service.otelService,
-          since: window.since,
-          until: window.until,
-          maxErrorTraces: ERROR_TRACE_CAP,
-          scanCap: TRACE_SCAN_CAP,
-          pageSize: TRACE_SCAN_PAGE,
-        });
-      return yield* Effect.forEach(
-        scannable,
-        (service) =>
-          Effect.gen(function* () {
-            const outcome = prepared.get(service.name);
-            if (when._tag === 'instant') {
-              const range = { since: when.at, until: until ?? now };
-              return {
-                _tag: 'scanned' as const,
-                name: service.name,
-                since: range.since,
-                window: undefined,
-                scan: yield* scan(service, range),
-                baseline: undefined,
-              };
-            }
-            if (outcome === undefined) {
-              throw new Error(`service "${service.name}" was not prepared`);
-            }
-            if (outcome._tag === 'Failure') {
-              // A service on the log side already reported its failure.
-              return scope.entries.some((entry) => entry.name === service.name)
-                ? { _tag: 'skipped' as const }
-                : yield* Effect.fail(outcome.failure);
-            }
-            const window = outcome.success.window;
-            if (window === undefined) {
-              throw new Error(`service "${service.name}" has no deploy window`);
-            }
-            const current = yield* scan(service, {
-              since: window.since,
-              until: until ?? now,
-            });
-            const before = yield* scan(service, {
-              since: window.baselineSince,
-              until: window.since,
-            });
-            return {
-              _tag: 'scanned' as const,
-              name: service.name,
-              since: window.since,
-              window,
-              scan: current,
-              baseline: {
-                fingerprints: new Set(
-                  before.groups.map((group) => group.fingerprint),
-                ),
-                capped: before.partial,
-              },
-            };
-          }).pipe(Effect.catch(failed(`${service.name} (traces)`))),
-        { concurrency: SERVICE_CONCURRENCY },
+      const sourceNames = [
+        ...new Set(scannable.map((service) => service.source.name)),
+      ];
+      const label = (sourceName: string) =>
+        multipleSources ? `tracing (${sourceName})` : 'tracing';
+      // Built one after another: building may read the keychain.
+      const builtBackends = yield* Effect.forEach(sourceNames, (sourceName) =>
+        Effect.gen(function* () {
+          const backend = scannable.find(
+            (service) => service.source.name === sourceName,
+          )?.backend;
+          if (backend === undefined) {
+            return yield* Effect.die(
+              new Error(`source "${sourceName}" has no service to scan`),
+            );
+          }
+          return [sourceName, yield* backend.pipe(Effect.result)] as const;
+        }),
       );
+      const scanSource = (
+        sourceName: string,
+        backendResult: (typeof builtBackends)[number][1],
+      ) =>
+        Effect.gen(function* () {
+          const group = scannable.filter(
+            (service) => service.source.name === sourceName,
+          );
+          if (backendResult._tag === 'Failure') {
+            return [
+              {
+                _tag: 'failed' as const,
+                label: label(sourceName),
+                error: backendResult.failure,
+              },
+            ];
+          }
+          const backend = backendResult.success;
+          // One memo per source: a trace ID names a different trace in each source.
+          const getTrace = memoizeGetTrace(backend);
+          const scan = (
+            service: (typeof scannable)[number],
+            window: { readonly since: Date; readonly until: Date },
+          ) =>
+            scanTraceErrors({
+              backend,
+              getTrace,
+              service: service.name,
+              otelService: service.otelService,
+              since: window.since,
+              until: window.until,
+              maxErrorTraces: ERROR_TRACE_CAP,
+              scanCap: TRACE_SCAN_CAP,
+              pageSize: TRACE_SCAN_PAGE,
+            });
+          return yield* Effect.forEach(
+            group,
+            (service) =>
+              Effect.gen(function* () {
+                const outcome = prepared.get(service.name);
+                if (when._tag === 'instant') {
+                  const range = { since: when.at, until: until ?? now };
+                  return {
+                    _tag: 'scanned' as const,
+                    name: service.name,
+                    since: range.since,
+                    window: undefined,
+                    scan: yield* scan(service, range),
+                    baseline: undefined,
+                  };
+                }
+                if (outcome === undefined) {
+                  throw new Error(`service "${service.name}" was not prepared`);
+                }
+                if (outcome._tag === 'Failure') {
+                  // A service on the log side already reported its failure.
+                  return scope.entries.some(
+                    (entry) => entry.name === service.name,
+                  )
+                    ? { _tag: 'skipped' as const }
+                    : yield* Effect.fail(outcome.failure);
+                }
+                const window = outcome.success.window;
+                if (window === undefined) {
+                  throw new Error(
+                    `service "${service.name}" has no deploy window`,
+                  );
+                }
+                const current = yield* scan(service, {
+                  since: window.since,
+                  until: until ?? now,
+                });
+                const before = yield* scan(service, {
+                  since: window.baselineSince,
+                  until: window.since,
+                });
+                return {
+                  _tag: 'scanned' as const,
+                  name: service.name,
+                  since: window.since,
+                  window,
+                  scan: current,
+                  baseline: {
+                    fingerprints: new Set(
+                      before.groups.map((group) => group.fingerprint),
+                    ),
+                    capped: before.partial,
+                  },
+                };
+              }).pipe(Effect.catch(failed(`${service.name} (traces)`))),
+            { concurrency: SERVICE_CONCURRENCY },
+          );
+        });
+      const perSource = yield* Effect.forEach(
+        builtBackends,
+        ([sourceName, backendResult]) => scanSource(sourceName, backendResult),
+        { concurrency: 'unbounded' },
+      );
+      return perSource.flat();
     });
 
     const [logOutcomes, traceOutcomes] = yield* Effect.all(
@@ -431,9 +477,15 @@ export const errorsCommand = Command.make('errors', errorsOptions, (args) =>
             `trace error group "${group.fingerprint}" has no trace`,
           );
         }
+        const provider = traceProviders.get(group.service);
+        if (provider === undefined) {
+          throw new Error(
+            `trace error group for unknown service "${group.service}"`,
+          );
+        }
         return {
           ...group,
-          provider: 'jaeger',
+          provider,
           hint: commandLine('trace', [traceId], globalFlags),
           ...partialFields(coverages, group),
           ...deployFields(group),
@@ -557,7 +609,7 @@ export const errorsCommand = Command.make('errors', errorsOptions, (args) =>
     'error logs and error spans grouped by fingerprint, most frequent first',
   ),
   Command.withDescription(
-    'Group error and fatal logs, plus error spans from Jaeger when the project has `tracing`, by fingerprint, most frequent first. Start here for "what is failing".',
+    'Group error and fatal logs, plus error spans from the trace sources of the project when it has `tracing`, by fingerprint, most frequent first. Start here for "what is failing".',
   ),
   Command.withExamples([
     { command: 'traces errors api --since 1h' },

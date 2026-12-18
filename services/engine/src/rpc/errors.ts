@@ -1,21 +1,21 @@
 import type { ORPCError, ORPCErrorConstructorMap } from '@orpc/server';
 import type { jaegerErrors } from '@traces/contract';
 import {
-  JaegerBadResponse,
-  JaegerUnreachable,
+  TraceBackendBadResponse,
   TraceBackendUnauthorized,
+  TraceBackendUnreachable,
 } from '@traces/core';
 import { Effect } from 'effect';
 import { IssueNotFound } from '#/issues/errors';
 
 type JaegerError =
-  | JaegerUnreachable
-  | JaegerBadResponse
+  | TraceBackendUnreachable
+  | TraceBackendBadResponse
   | TraceBackendUnauthorized;
 
 const isJaegerError = (error: unknown): error is JaegerError =>
-  error instanceof JaegerUnreachable ||
-  error instanceof JaegerBadResponse ||
+  error instanceof TraceBackendUnreachable ||
+  error instanceof TraceBackendBadResponse ||
   error instanceof TraceBackendUnauthorized;
 
 // `errors` is the constructor map oRPC hands every handler; any procedure whose
@@ -26,7 +26,7 @@ export const mapJaegerErrors =
     effect.pipe(
       Effect.catchIf(isJaegerError, (error) =>
         Effect.fail(
-          error instanceof JaegerUnreachable
+          error instanceof TraceBackendUnreachable
             ? errors.JAEGER_UNREACHABLE({ cause: error })
             : error instanceof TraceBackendUnauthorized
               ? errors.JAEGER_UNAUTHORIZED({ cause: error })

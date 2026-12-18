@@ -3,9 +3,9 @@ import { HttpClient } from 'effect/http';
 import type { TraceQuery } from './backend.js';
 import { TraceBackend } from './backend.js';
 import {
-  JaegerBadResponse,
-  JaegerUnreachable,
+  TraceBackendBadResponse,
   TraceBackendUnauthorized,
+  TraceBackendUnreachable,
   TraceNotFound,
 } from './errors.js';
 import {
@@ -224,8 +224,8 @@ export const bodySnippet = (body: string): string =>
 export const badResponse = (
   response: JaegerResponse,
   cause: unknown,
-): JaegerBadResponse =>
-  new JaegerBadResponse({
+): TraceBackendBadResponse =>
+  new TraceBackendBadResponse({
     cause,
     status: response.status,
     contentType: response.contentType,
@@ -234,7 +234,7 @@ export const badResponse = (
 
 export function parseJson(
   response: JaegerResponse,
-): Effect.Effect<unknown, JaegerBadResponse, never> {
+): Effect.Effect<unknown, TraceBackendBadResponse, never> {
   return Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(
     response.body,
   ).pipe(Effect.mapError((cause) => badResponse(response, cause)));
@@ -244,7 +244,7 @@ export function validate<A>(
   schema: Schema.Decoder<A>,
   data: unknown,
   response: JaegerResponse,
-): Effect.Effect<A, JaegerBadResponse, never> {
+): Effect.Effect<A, TraceBackendBadResponse, never> {
   return Schema.decodeUnknownEffect(schema)(data).pipe(
     Effect.mapError((cause) => badResponse(response, cause)),
   );
@@ -282,7 +282,7 @@ function makeBackend(
     params?: URLSearchParams,
   ): Effect.Effect<
     JaegerResponse,
-    JaegerUnreachable | TraceBackendUnauthorized,
+    TraceBackendUnreachable | TraceBackendUnauthorized,
     never
   > => {
     const url = joinUrl(baseURL, path);
@@ -292,7 +292,7 @@ function makeBackend(
     return client.get(url.toString(), { headers }).pipe(
       Effect.mapError(
         (cause) =>
-          new JaegerUnreachable({
+          new TraceBackendUnreachable({
             cause,
           }),
       ),
@@ -300,7 +300,7 @@ function makeBackend(
         response.text.pipe(
           Effect.mapError(
             (cause) =>
-              new JaegerUnreachable({
+              new TraceBackendUnreachable({
                 cause,
               }),
           ),
@@ -338,7 +338,9 @@ function makeBackend(
     service: string,
   ): Effect.Effect<
     ReadonlyArray<string>,
-    JaegerUnreachable | JaegerBadResponse | TraceBackendUnauthorized,
+    | TraceBackendUnreachable
+    | TraceBackendBadResponse
+    | TraceBackendUnauthorized,
     never
   > => {
     return Effect.gen(function* () {
@@ -359,8 +361,8 @@ function makeBackend(
     traceId: string,
   ): Effect.Effect<
     Trace,
-    | JaegerUnreachable
-    | JaegerBadResponse
+    | TraceBackendUnreachable
+    | TraceBackendBadResponse
     | TraceNotFound
     | TraceBackendUnauthorized,
     never
@@ -390,7 +392,9 @@ function makeBackend(
     query: TraceQuery,
   ): Effect.Effect<
     ReadonlyArray<TraceSummary>,
-    JaegerUnreachable | JaegerBadResponse | TraceBackendUnauthorized,
+    | TraceBackendUnreachable
+    | TraceBackendBadResponse
+    | TraceBackendUnauthorized,
     never
   > => {
     return Effect.gen(function* () {
@@ -419,7 +423,9 @@ function makeBackend(
     query: TraceQuery,
   ): Effect.Effect<
     ReadonlyArray<Trace>,
-    JaegerUnreachable | JaegerBadResponse | TraceBackendUnauthorized,
+    | TraceBackendUnreachable
+    | TraceBackendBadResponse
+    | TraceBackendUnauthorized,
     never
   > => {
     return Effect.gen(function* () {
@@ -464,7 +470,9 @@ function makeBackend(
     query: TraceQuery,
   ): Effect.Effect<
     ReadonlyArray<TraceSummary>,
-    JaegerUnreachable | JaegerBadResponse | TraceBackendUnauthorized,
+    | TraceBackendUnreachable
+    | TraceBackendBadResponse
+    | TraceBackendUnauthorized,
     never
   > =>
     searchFullTraces(query).pipe(
@@ -476,7 +484,9 @@ function makeBackend(
     query: TraceQuery,
   ): Effect.Effect<
     Option.Option<ReadonlyArray<TraceSummary>>,
-    JaegerUnreachable | JaegerBadResponse | TraceBackendUnauthorized,
+    | TraceBackendUnreachable
+    | TraceBackendBadResponse
+    | TraceBackendUnauthorized,
     never
   > => {
     return Effect.gen(function* () {
@@ -513,7 +523,9 @@ function makeBackend(
     query: TraceQuery,
   ): Effect.Effect<
     Option.Option<ReadonlyArray<TraceSummary>>,
-    JaegerUnreachable | JaegerBadResponse | TraceBackendUnauthorized,
+    | TraceBackendUnreachable
+    | TraceBackendBadResponse
+    | TraceBackendUnauthorized,
     never
   > =>
     Effect.gen(function* () {
@@ -533,7 +545,9 @@ function makeBackend(
     query: TraceQuery,
   ): Effect.Effect<
     ReadonlyArray<TraceSummary>,
-    JaegerUnreachable | JaegerBadResponse | TraceBackendUnauthorized,
+    | TraceBackendUnreachable
+    | TraceBackendBadResponse
+    | TraceBackendUnauthorized,
     never
   > => {
     return Effect.gen(function* () {
@@ -568,7 +582,7 @@ function makeBackend(
       }
 
       const result = yield* searchTracesViaSummaries(query).pipe(
-        Effect.catchTag('JaegerBadResponse', (error) =>
+        Effect.catchTag('TraceBackendBadResponse', (error) =>
           Effect.gen(function* () {
             if (error.status !== 404) {
               return yield* error;
@@ -584,6 +598,7 @@ function makeBackend(
   };
 
   return {
+    errorFilter: 'unreliable',
     listServices,
     listOperations,
     searchTraces,

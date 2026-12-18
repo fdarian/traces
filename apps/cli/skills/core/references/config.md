@@ -40,9 +40,11 @@ Lookup order:
   - Without `railway.auth` a Railway service exits 3 with a hint listing both.
 - `{"keychain": "<name>"}` refs read `~/.config/traces/secrets.json` (`$XDG_CONFIG_HOME/traces/secrets.json`, mode 0600) first, then the OS keychain. The file is written only by `traces secret set <name> --insecure-storage`, plain text: the way to run over SSH or headless, where the keychain cannot prompt. The same config works on both.
 - Vercel auth: `VERCEL_TOKEN` or the token the `vercel login` CLI stored.
-- `otelService` (optional, any service entry) is the Jaeger service name; it defaults to the service key. An entry with only `{"otelService": "x-data"}` is trace-only: logs, deploys and the log side of errors skip it (naming one there exits 2); the trace side of errors takes it.
+- `otelService` (optional, any service entry) is the service name its trace source knows it by; it defaults to the service key, or to the Railway `service` name for a Railway service read from a Railway trace source. An entry with only `{"otelService": "x-data"}` is trace-only: logs, deploys and the log side of errors skip it (naming one there exits 2); the trace side of errors takes it.
 
-Tracing is configured per project, see [tracing](tracing.md).
+- `tracing` (optional, any service entry) names the trace source the service reads. Required once the project declares more than one source; leave it out otherwise.
+
+Tracing is configured per project: one source as a single object (`{provider: jaeger, url}` or `{provider: railway, project, environment?}`), or several as a map of named sources, with each service naming its own. A Railway source reuses `railway.auth`. See [tracing](tracing.md) for the shapes, the three config errors (unknown source, `tracing` on a service when the project has none, missing `tracing` when the project has several; an empty map is rejected too) and what each command shows.
 
 ## Repo traces.json
 
@@ -59,6 +61,6 @@ One project, no `projects` map and no `matcher`: the file's location is the matc
 }
 ```
 
-- `name` is optional and defaults to the git root's folder name; `railway`, `tracing` and `services` take the same shape as a project in the global file. `"$schema"` is allowed and ignored; unknown keys are an error.
+- `name` is optional and defaults to the git root's folder name; `railway`, `tracing` (single source or named map) and `services` take the same shape as a project in the global file. `"$schema"` is allowed and ignored; unknown keys are an error.
 - Safe to commit: header secrets and the Railway token are `{"keychain"}` / `{"env"}` refs. Keep literal header values in the global file.
 - `traces init` writes `services` (and `tracing` with `--jaeger-url`), plus `"railway": {"auth": "cli"}` when it writes a Railway service; swap in a token ref by hand if you prefer. See `traces skills get core --file references/commands.md` for what init discovers.

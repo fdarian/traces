@@ -51,7 +51,7 @@ export const toTraceCursor = (
   next: PageResume,
   mode?: ErrorScanMode,
 ): Cursor => ({
-  kind: 'jaeger-time',
+  kind: 'trace-time',
   since: since.getTime(),
   before: next.before,
   seen: next.seen,
@@ -59,7 +59,7 @@ export const toTraceCursor = (
 });
 
 export const fromTraceCursor = (cursor: Cursor) =>
-  cursor.kind === 'jaeger-time'
+  cursor.kind === 'trace-time'
     ? Effect.succeed({
         since: new Date(cursor.since),
         resume: {
@@ -195,20 +195,25 @@ const scanPages = <E, R>(
 /**
  * Finds traces with `errorSpanCount > 0`, newest to oldest, until `limit`
  * matches, the window ends, or `scanCap` traces were read. A first page asks
- * Jaeger to filter, so errors older than a busy window's newest traces are
- * reachable. Jaeger's memory backend answers an error filter with nothing
- * (jaegertracing/jaeger#8553), so a filtered search that returns no traces
- * falls back to paging the unfiltered window and filtering on the client.
+ * the backend to filter, so errors older than a busy window's newest traces
+ * are reachable. Jaeger's memory backend answers an error filter with nothing
+ * (jaegertracing/jaeger#8553), so for a backend whose `errorFilter` is
+ * `unreliable` a filtered search that returns no traces falls back to paging
+ * the unfiltered window and filtering on the client.
  * A resumed page (`input.mode`) stays in the mode its first page settled on,
  * so an empty tail of the window does not rerun the fallback.
  * Matches are always verified from the summaries, never trusted from the server.
  */
 export const scanErrorTraces = <E, R>(
-  input: ErrorScanInput<E, R>,
+  input: ErrorScanInput<E, R> & {
+    /** From the backend: `exact` makes an empty filtered pass final, so there is no `client` fallback. */
+    readonly errorFilter: TraceBackend['errorFilter'];
+  },
 ): Effect.Effect<ErrorTraceScan, E, R> =>
   Effect.gen(function* () {
     if (input.mode !== undefined) return yield* scanPages(input, input.mode);
     const filtered = yield* scanPages(input, 'filtered');
+    if (input.errorFilter === 'exact') return filtered;
     // A filter that returned traces but none with errors was ignored, so that pass already was a client scan.
     if (filtered.scanned > 0) return filtered;
     return yield* scanPages(input, 'client');

@@ -2,8 +2,6 @@ import {
   type Deployment,
   firstLine,
   InvalidCursor,
-  JaegerBadResponse,
-  JaegerUnreachable,
   type LogRecord,
   NoReadyDeployment,
   type Provider,
@@ -13,7 +11,9 @@ import {
   ProviderResponseInvalid,
   ProviderToolMissing,
   type SpanRow,
+  TraceBackendBadResponse,
   TraceBackendUnauthorized,
+  TraceBackendUnreachable,
   TraceNotFound,
   type TraceRow,
 } from '@traces/core';
@@ -289,23 +289,23 @@ const failsBelowRoot = (cause: unknown): boolean =>
     (issue) => issue.path !== undefined && issue.path.length > 0,
   );
 
-const badResponseHint = (error: JaegerBadResponse): string => {
+const badResponseHint = (error: TraceBackendBadResponse): string => {
   if (error.status >= 300 && error.status < 400) {
-    return 'the URL redirects; use the final URL as tracing.url';
+    return 'the URL redirects; use the final URL as the trace source url';
   }
   if (
     error.status >= 200 &&
     error.status < 300 &&
     failsBelowRoot(error.cause)
   ) {
-    return "the backend answered like Jaeger /api/v3 but a field didn't match what traces expects; likely a traces bug, please report it with the error above";
+    return "the backend answered like a trace API but a field didn't match what traces expects; likely a traces bug, please report it with the error above";
   }
   const servesHtml =
     /html/i.test(error.contentType ?? '') ||
     /^<(!doctype|html)/i.test(error.body);
   return servesHtml
-    ? 'the URL serves a web page, not the Jaeger API; point `tracing.url` at the Jaeger query host'
-    : 'the URL may not point at a Jaeger v2 query service (/api/v3)';
+    ? 'the URL serves a web page, not a trace API; point the trace source `url` at the query host (for Jaeger, its query service)'
+    : 'the URL may not point at the trace backend (Jaeger v2 serves /api/v3)';
 };
 
 /** `unknown` because the CLI framework's own failures also land here. */
@@ -426,18 +426,20 @@ export const renderError = (error: unknown): RenderedError => {
   if (error instanceof TraceBackendUnauthorized) {
     return {
       message: `tracing backend rejected the credentials (HTTP ${error.status})`,
-      hint: 'check the secret behind the tracing headers: `traces services` shows each one; reset with `traces secret set <name>`',
+      hint:
+        error.hint ??
+        'check the secret behind the tracing headers: `traces services` shows each one; reset with `traces secret set <name>`',
       code: EXIT_CODES.auth,
     };
   }
-  if (error instanceof JaegerUnreachable) {
+  if (error instanceof TraceBackendUnreachable) {
     return {
       message: `tracing backend unreachable: ${causeMessage(error.cause)}`,
-      hint: 'check tracing.url in the config and the network; `traces services` shows the URL',
+      hint: 'check the trace source (its url, or its Railway project) in the config and the network; `traces services` shows each source',
       code: EXIT_CODES.runtime,
     };
   }
-  if (error instanceof JaegerBadResponse) {
+  if (error instanceof TraceBackendBadResponse) {
     const received =
       error.contentType === undefined
         ? `HTTP ${error.status}`
@@ -445,14 +447,14 @@ export const renderError = (error: unknown): RenderedError => {
     const body = singleLine(error.body);
     return {
       message: `tracing backend returned an unexpected response (${received}): ${causeMessage(error.cause)}; body: ${body === '' ? '(empty)' : `"${body}"`}`,
-      hint: badResponseHint(error),
+      hint: error.hint ?? badResponseHint(error),
       code: EXIT_CODES.runtime,
     };
   }
   if (error instanceof TraceNotFound) {
     return {
       message: `trace ${error.traceId} not found`,
-      hint: 'Jaeger keeps traces only as long as its storage backend does (in-memory Jaeger drops them on restart), so an old trace may have expired. Check it is the full traceId and that tracing.url points at the Jaeger that received it',
+      hint: 'a trace backend keeps traces only as long as its storage backend does (in-memory Jaeger drops them on restart), so an old trace may have expired. Check it is the full traceId and that the trace source points at the backend that received it',
       code: EXIT_CODES.runtime,
     };
   }

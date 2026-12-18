@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { Effect, Exit, Layer, Option } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import {
-  JaegerBadResponse,
+  TraceBackendBadResponse,
   TraceBackendUnauthorized,
   TraceNotFound,
 } from '#/errors.js';
@@ -301,7 +301,7 @@ describe('searchTraces with attributes', () => {
     if (Exit.isFailure(exit)) {
       const error = exit.cause.reasons[0];
       expect(error?._tag === 'Fail' && error.error._tag).toBe(
-        'JaegerBadResponse',
+        'TraceBackendBadResponse',
       );
     }
   });
@@ -555,7 +555,7 @@ describe('searchTraces over trace-summaries that proto3 JSON abbreviated', () =>
   });
 });
 
-describe('JaegerBadResponse', () => {
+describe('TraceBackendBadResponse', () => {
   const failure = async (
     client: HttpClient.HttpClient,
     headers: Readonly<Record<string, string>> = {},
@@ -569,8 +569,8 @@ describe('JaegerBadResponse', () => {
     if (!Exit.isFailure(exit)) throw new Error('expected a failure');
     const reason = exit.cause.reasons[0];
     if (reason?._tag !== 'Fail') throw new Error('expected a typed failure');
-    expect(reason.error).toBeInstanceOf(JaegerBadResponse);
-    return reason.error as JaegerBadResponse;
+    expect(reason.error).toBeInstanceOf(TraceBackendBadResponse);
+    return reason.error as TraceBackendBadResponse;
   };
 
   test('carries the status, content-type and a whitespace-collapsed body prefix', async () => {

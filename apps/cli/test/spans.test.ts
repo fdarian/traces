@@ -446,6 +446,21 @@ describe('traces spans against a fake Jaeger', () => {
     expect(seen).toEqual([]);
   });
 
+  test('a duplicate --attr is a usage error even when the header secret cannot be resolved', async () => {
+    const config = configFor({
+      ...tracingBlock(),
+      headers: { 'X-API-Key': { env: 'TRACES_TEST_UNSET_HEADER_SECRET' } },
+    });
+    const result = await run(
+      [...WINDOW, '--attr', 'a=1', '--attr', 'a=2'],
+      config,
+    );
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain('--attr "a" is given twice');
+    expect(result.stderr).not.toContain('TRACES_TEST_UNSET_HEADER_SECRET');
+    expect(seen).toEqual([]);
+  });
+
   test('a project without tracing exits 2 with the block to add', async () => {
     const result = await run(WINDOW, configFor(undefined));
     expect(result.code).toBe(2);

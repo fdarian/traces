@@ -8,6 +8,7 @@ import { Effect, Layer, Option } from 'effect';
 import { keychainStatus } from '#/commands/services.ts';
 import {
   groupProviders,
+  type HeaderStatus,
   type ProviderEntry,
   renderServices as renderServicesFor,
   type ServiceEntry,
@@ -17,7 +18,7 @@ import {
   type TracingCheck,
   type TracingStatus,
 } from '#/commands/services-view.ts';
-import { hasLogProvider } from '#/config.ts';
+import { hasLogProvider, queriedServiceName } from '#/config.ts';
 import {
   type SecretFileError,
   SecretMissing,
@@ -152,7 +153,17 @@ describe('traces services tracing check', () => {
     for (const entry of doc.services) {
       expect(entry).not.toHaveProperty('configPath');
       expect(entry).not.toHaveProperty('tracing');
+      expect(entry).toMatchObject({ traceSource: 'default' });
     }
+    expect(Array.isArray(doc.tracing)).toBe(true);
+    expect(doc.tracing).toHaveLength(1);
+    expect(Object.keys((doc.tracing as Array<object>)[0] ?? {})).toEqual([
+      'name',
+      'provider',
+      'url',
+      'headers',
+      'check',
+    ]);
   });
 
   test('reachable lists the Jaeger services and flags an otelService it does not report', async () => {
@@ -161,14 +172,18 @@ describe('traces services tracing check', () => {
     expect(requests).toBe(1);
     const doc = document(result.stdout);
     const [web, worker] = doc.services;
-    expect(doc.tracing).toMatchObject({
-      check: { status: 'reachable', services: ['acme-web', 'jaeger'] },
-    });
-    expect(web?.otelInJaeger).toBe(true);
-    expect(worker?.otelInJaeger).toBe(false);
+    expect(doc.tracing).toMatchObject([
+      {
+        name: 'default',
+        provider: 'jaeger',
+        check: { status: 'reachable', services: ['acme-web', 'jaeger'] },
+      },
+    ]);
+    expect(web?.otelInSource).toBe(true);
+    expect(worker?.otelInSource).toBe(false);
   });
 
-  test('a rejected credential reports unauthorized, exits 0 and omits otelInJaeger', async () => {
+  test('a rejected credential reports unauthorized, exits 0 and omits otelInSource', async () => {
     answer = (response) => response.writeHead(401).end('no');
     const result = await run(configFor(tracing()), ['--json']);
     answer = (response) =>
@@ -177,11 +192,9 @@ describe('traces services tracing check', () => {
         .end(JSON.stringify({ services: ['acme-web', 'jaeger'] }));
     expect(result.code).toBe(0);
     const doc = document(result.stdout);
-    expect(doc.tracing).toMatchObject({
-      check: { status: 'unauthorized' },
-    });
+    expect(doc.tracing).toMatchObject([{ check: { status: 'unauthorized' } }]);
     for (const entry of doc.services) {
-      expect(entry).not.toHaveProperty('otelInJaeger');
+      expect(entry).not.toHaveProperty('otelInSource');
     }
   });
 
@@ -196,8 +209,9 @@ describe('traces services tracing check', () => {
         .writeHead(200, { 'content-type': 'application/json' })
         .end(JSON.stringify({ services: ['acme-web', 'jaeger'] }));
     const check = (
-      document(result.stdout).tracing as { check: { detail: string } }
-    ).check;
+      document(result.stdout).tracing as Array<{ check: { detail: string } }>
+    )[0]?.check;
+    if (check === undefined) throw new Error('no tracing status');
     expect(check).toMatchObject({ status: 'error' });
     expect(check.detail).toContain('HTTP 200, text/html');
     expect(check.detail).toContain('<!doctype html>');
@@ -210,12 +224,14 @@ describe('traces services tracing check', () => {
       { TRACES_TEST_NO_SUCH_VAR: '' },
     );
     expect(requests).toBe(0);
-    expect(document(result.stdout).tracing).toMatchObject({
-      check: {
-        status: 'error',
-        detail: expect.stringContaining('TRACES_TEST_NO_SUCH_VAR'),
+    expect(document(result.stdout).tracing).toMatchObject([
+      {
+        check: {
+          status: 'error',
+          detail: expect.stringContaining('TRACES_TEST_NO_SUCH_VAR'),
+        },
       },
-    });
+    ]);
   });
 
   test('a project without tracing makes no request and has no tracing key', async () => {
@@ -235,8 +251,88 @@ describe('traces services tracing check', () => {
       }),
     ]);
     for (const entry of doc.services) {
-      expect(entry).not.toHaveProperty('otelInJaeger');
+      expect(entry).not.toHaveProperty('otelInSource');
+      expect(entry).not.toHaveProperty('traceSource');
     }
+  });
+});
+
+describe('traces services with two trace sources', () => {
+  const closedUrl = async () => {
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, resolve));
+    const port = (probe.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+    return `http://localhost:${port}/proxy`;
+  };
+
+  const twoSourceConfig = (down: string) => {
+    const path = join(
+      dir,
+      `config-two-${Math.random().toString(36).slice(2)}.json`,
+    );
+    writeFileSync(
+      path,
+      JSON.stringify({
+        projects: {
+          app: {
+            matcher: { type: 'git', repo: 'acme/app' },
+            tracing: {
+              main: { provider: 'jaeger', url: url() },
+              eu: { provider: 'jaeger', url: down },
+            },
+            services: {
+              web: { otelService: 'acme-web', tracing: 'main' },
+              worker: { otelService: 'acme-worker', tracing: 'main' },
+              job: { otelService: 'acme-web', tracing: 'eu' },
+            },
+          },
+        },
+      }),
+    );
+    return path;
+  };
+
+  test('prints one status line per source and checks each service against its own source', async () => {
+    const down = await closedUrl();
+    const result = await run(twoSourceConfig(down));
+    expect(result.code).toBe(0);
+    expect(requests).toBe(1);
+    const lines = result.stdout.split('\n');
+    expect(lines).toContain('  SERVICE  PROVIDER     SOURCE  TRACES');
+    expect(lines).toContain('  web      traces only  main    ✓ acme-web');
+    expect(lines).toContain('  worker   traces only  main    – no spans');
+    // `job` names a service `main` reports, but its own source is down.
+    expect(lines).toContain('  job      traces only  eu');
+    const providers = lines.slice(lines.indexOf('Providers') + 1);
+    expect(providers[0]).toBe(`  jaeger  main: ${url()}  ✓ reachable`);
+    expect(providers[1]).toBe(
+      '          also reporting, not in config: jaeger',
+    );
+    expect(providers[2]).toStartWith(`  jaeger  eu: ${down}`);
+    expect(providers[2]).toEndWith('  ✗ error');
+    expect(providers[3]).toContain('tracing backend unreachable');
+  });
+
+  test('--json lists each source and tags each service with its source', async () => {
+    const down = await closedUrl();
+    const result = await run(twoSourceConfig(down), ['--json']);
+    expect(result.code).toBe(0);
+    const doc = document(result.stdout);
+    expect(doc.tracing).toMatchObject([
+      {
+        name: 'main',
+        provider: 'jaeger',
+        url: url(),
+        check: { status: 'reachable', services: ['acme-web', 'jaeger'] },
+      },
+      { name: 'eu', provider: 'jaeger', url: down, check: { status: 'error' } },
+    ]);
+    const [web, worker, job] = doc.services;
+    expect(web).toMatchObject({ traceSource: 'main', otelInSource: true });
+    expect(worker).toMatchObject({ traceSource: 'main', otelInSource: false });
+    expect(job).toMatchObject({ traceSource: 'eu' });
+    expect(job).not.toHaveProperty('otelInSource');
   });
 });
 
@@ -265,7 +361,7 @@ describe('traces services secrets file', () => {
     });
     const doc = document(json.stdout);
     expect(
-      (doc.tracing as { headers: ReadonlyArray<unknown> }).headers,
+      (doc.tracing as Array<{ headers: ReadonlyArray<unknown> }>)[0]?.headers,
     ).toEqual([
       {
         name: 'X-API-Key',
@@ -404,8 +500,10 @@ const keychainAuth = {
 
 const jaeger = (
   check: TracingCheck,
-  headers: TracingStatus['headers'] = [],
+  headers: ReadonlyArray<HeaderStatus> = [],
+  name = 'default',
 ): TracingStatus => ({
+  name,
   provider: 'jaeger',
   url: 'https://jaeger.example',
   headers,
@@ -421,21 +519,47 @@ const apiKey = {
   shadowed: false,
 } as const;
 
+/** Records without a `traceSource` read from the single source `default`; the check's verdict is filled in the way the command does. */
 const viewOf = (
   services: ReadonlyArray<ServiceEntry>,
-  tracing?: TracingStatus,
+  tracing?: TracingStatus | ReadonlyArray<TracingStatus>,
   providers: ReadonlyArray<ProviderEntry> = [railwayProvider(keychainAuth)],
-): ServicesView => ({
-  project: 'acme',
-  configPath: '/home/me/.config/traces/config.json',
-  configSource: 'global',
-  matchedBy: 'flag',
-  home: '/home/me',
-  ...(tracing === undefined ? {} : { tracing }),
-  services,
-  providers,
-  warnings: [],
-});
+): ServicesView => {
+  const sources =
+    tracing === undefined ? [] : Array.isArray(tracing) ? tracing : [tracing];
+  return {
+    project: 'acme',
+    configPath: '/home/me/.config/traces/config.json',
+    configSource: 'global',
+    matchedBy: 'flag',
+    home: '/home/me',
+    tracing: sources,
+    services:
+      sources.length === 0
+        ? services
+        : services.map((record) => {
+            const traceSource = record.traceSource ?? 'default';
+            const source = sources.find((entry) => entry.name === traceSource);
+            const otelService =
+              record.otelService ??
+              queriedServiceName(record.service, record.ref, source?.provider);
+            const reported =
+              source?.check.status === 'reachable'
+                ? source.check.services
+                : undefined;
+            return {
+              ...record,
+              traceSource,
+              otelService,
+              ...(reported === undefined
+                ? {}
+                : { otelInSource: reported.includes(otelService) }),
+            };
+          }),
+    providers,
+    warnings: [],
+  };
+};
 
 const vercelRecord = (project: string, team?: string): ServiceEntry => ({
   service: project,
@@ -485,7 +609,7 @@ describe('servicesWarnings', () => {
   const input = {
     secretsFile: '/home/me/.config/traces/secrets.json',
     fileStatus: Option.none<{ path: string; mode: number }>(),
-    headers: [] as ReadonlyArray<TracingStatus['headers'][number]>,
+    headers: [] as ReadonlyArray<HeaderStatus>,
     providers: [] as ReadonlyArray<ProviderEntry>,
   };
 
@@ -520,28 +644,28 @@ describe('servicesWarnings', () => {
       providers: [
         railwayProvider({
           ...keychainAuth,
-          shadowedSecret: 'mockingbird.railway',
+          shadowedSecret: 'acme.railway',
         }),
         railwayProvider({
           ...keychainAuth,
-          shadowedSecret: 'mockingbird.railway',
+          shadowedSecret: 'acme.railway',
         }),
       ],
     });
     expect(warnings).toEqual([
       {
         kind: 'shadowed',
-        name: 'mockingbird.jaeger',
+        name: 'acme.jaeger',
         path: '/home/me/.config/traces/secrets.json',
         message:
-          'secret "mockingbird.jaeger" is in both /home/me/.config/traces/secrets.json and the keychain; the file wins',
+          'secret "acme.jaeger" is in both /home/me/.config/traces/secrets.json and the keychain; the file wins',
       },
       {
         kind: 'shadowed',
-        name: 'mockingbird.railway',
+        name: 'acme.railway',
         path: '/home/me/.config/traces/secrets.json',
         message:
-          'secret "mockingbird.railway" is in both /home/me/.config/traces/secrets.json and the keychain; the file wins',
+          'secret "acme.railway" is in both /home/me/.config/traces/secrets.json and the keychain; the file wins',
       },
     ]);
   });
@@ -565,8 +689,25 @@ describe('servicesDocument', () => {
     ]);
     expect(doc.warnings).toEqual([]);
     expect(doc.providers).toEqual([railwayProvider(keychainAuth)]);
-    expect(doc.tracing).toBe(tracingStatus);
+    expect(doc.tracing).toEqual([tracingStatus]);
     expect(doc).not.toHaveProperty('home');
+  });
+
+  test('tracing is a list even for one source, and a source reads name, provider, then its own fields', () => {
+    const doc = servicesDocument(
+      viewOf(
+        [railwayRecord('engine')],
+        jaeger({ status: 'reachable', services: ['engine'] }),
+      ),
+    );
+    expect(doc.tracing).toHaveLength(1);
+    expect(Object.keys(doc.tracing?.[0] ?? {})).toEqual([
+      'name',
+      'provider',
+      'url',
+      'headers',
+      'check',
+    ]);
   });
 
   test('has no tracing key without tracing', () => {
@@ -688,6 +829,91 @@ describe('renderServices', () => {
     expect(output).toContain('  engine   railway   production\n');
     expect(output).not.toContain('TRACES');
     expect(output).not.toContain('jaeger');
+    expect(output).not.toContain('SOURCE');
+  });
+
+  describe('with two trace sources', () => {
+    const sources = [
+      jaeger(
+        { status: 'reachable', services: ['engine', 'shared'] },
+        [],
+        'main',
+      ),
+      jaeger({ status: 'reachable', services: ['batch'] }, [], 'eu'),
+    ];
+    const bound = (
+      record: ServiceEntry,
+      traceSource: string,
+    ): ServiceEntry => ({
+      ...record,
+      traceSource,
+    });
+
+    test('a service with no trace source is a defect, not an empty SOURCE cell', () => {
+      const view = viewOf([], sources);
+      expect(() =>
+        renderServices({ ...view, services: [railwayRecord('engine')] }, plain),
+      ).toThrow('service "engine" has no trace source');
+    });
+
+    test('each service is checked against its own source, not the other', () => {
+      const output = renderServices(
+        viewOf(
+          [
+            bound(railwayRecord('engine'), 'main'),
+            bound(railwayRecord('batch'), 'eu'),
+            bound(railwayRecord('shared'), 'eu'),
+          ],
+          sources,
+        ),
+        plain,
+      );
+      expect(output).toContain(
+        '  SERVICE  PROVIDER  ENV         SOURCE  TRACES',
+      );
+      expect(output).toContain('  engine   railway   production  main    ✓');
+      expect(output).toContain('  batch    railway   production  eu      ✓');
+      expect(output).toContain(
+        '  shared   railway   production  eu      – no spans',
+      );
+    });
+
+    test('names each source on its status line', () => {
+      const output = renderServices(
+        viewOf([bound(railwayRecord('engine'), 'main')], sources),
+        plain,
+      );
+      expect(output).toContain(
+        '  jaeger   main: https://jaeger.example                  ✓ reachable',
+      );
+      expect(output).toContain(
+        '  jaeger   eu: https://jaeger.example                    ✓ reachable',
+      );
+    });
+
+    test('a source that is down leaves its services unchecked and does not hide the other source', () => {
+      const output = renderServices(
+        viewOf(
+          [
+            bound(railwayRecord('engine'), 'main'),
+            bound(railwayRecord('batch'), 'eu'),
+          ],
+          [
+            sources[0] as TracingStatus,
+            jaeger(
+              { status: 'error', detail: 'no answer within 5s' },
+              [],
+              'eu',
+            ),
+          ],
+        ),
+        plain,
+      );
+      expect(output).toContain('  engine   railway   production  main    ✓');
+      expect(output).toContain('  batch    railway   production  eu\n');
+      expect(output).toContain('✗ error');
+      expect(output).toContain('no answer within 5s');
+    });
   });
 
   test('an unreachable Jaeger drops the traces column and carries the failure on its line', () => {
@@ -771,9 +997,7 @@ describe('renderServices', () => {
       ),
       plain,
     );
-    expect(output).toContain(
-      '✓ reachable, X-API-Key from file mockingbird.jaeger',
-    );
+    expect(output).toContain('✓ reachable, X-API-Key from file acme.jaeger');
     expect(output).not.toContain('X-API-Key from keychain');
   });
 
@@ -792,10 +1016,10 @@ describe('renderServices', () => {
       );
     const output = renderServices(view(true), plain);
     expect(output).toContain(
-      '✗ X-API-Key: keychain mockingbird.jaeger error (User interaction is not allowed. (code: -25308))',
+      '✗ X-API-Key: keychain acme.jaeger error (User interaction is not allowed. (code: -25308))',
     );
     expect(output).toContain(
-      'hint: traces secret set mockingbird.jaeger --insecure-storage',
+      'hint: traces secret set acme.jaeger --insecure-storage',
     );
     expect(renderServices(view(false), plain)).not.toContain('hint:');
   });

@@ -56,6 +56,7 @@ const summary = (
 });
 
 const stubBackend: TraceBackendInterface = {
+  errorFilter: 'unreliable',
   listServices: Effect.succeed(['checkout', 'payments']),
   listOperations: () => Effect.succeed(['POST /pay']),
   searchFullTraces: () => Effect.succeed([]),

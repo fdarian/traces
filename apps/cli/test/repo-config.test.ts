@@ -72,6 +72,24 @@ describe('repo config schema', () => {
       expect(result.failure.message).toContain('matcher');
   });
 
+  test('accepts named trace sources and reports a binding error with its path', async () => {
+    const tracing = {
+      main: { provider: 'jaeger', url: 'https://main.example.com' },
+      eu: { provider: 'jaeger', url: 'https://eu.example.com' },
+    };
+    const bound = await decode({
+      tracing,
+      services: { web: { otelService: 'repo-web', tracing: 'eu' } },
+    });
+    expect(bound._tag).toBe('Success');
+    const unbound = await decode({ tracing, services });
+    expect(unbound._tag).toBe('Failure');
+    if (unbound._tag === 'Failure') {
+      expect(unbound.failure.path).toBe('/repo/traces.json');
+      expect(unbound.failure.hint).toContain('`services.web.tracing`');
+    }
+  });
+
   test('the error names the repo file path', async () => {
     const result = await decode({ services: {} });
     expect(result._tag).toBe('Failure');
