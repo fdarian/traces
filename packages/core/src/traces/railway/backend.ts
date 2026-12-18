@@ -56,6 +56,10 @@ const MAX_IN_FLIGHT_QUERIES = 4;
 /** A known trace start is widened by this much: spans may begin a little before the `started_at` the trace list reports. */
 const START_MARGIN_MS = 60_000;
 
+/** Where to start reading the spans of traces first seen at `earliestMs`: back by the margin, but no further than the 30 days RailQL keeps. */
+const spansReadStartMs = (earliestMs: number, nowMs: number): number =>
+  Math.max(nowMs - RETENTION_DAYS * MS_PER_DAY, earliestMs - START_MARGIN_MS);
+
 const UNAUTHORIZED_HINT =
   'RailQL needs a Railway account or workspace token: project tokens are rejected. A wrong environment id also answers "Not Authorized", so check the environment too';
 
@@ -351,10 +355,16 @@ export const makeRailwayTraceBackend = (
       return rows;
     });
 
-  const earliestStart = (rows: ReadonlyArray<TraceListRow>): string =>
-    new Date(
-      Math.min(...rows.map((row) => railwayTimestampMs(row.started_at))),
-    ).toISOString();
+  /** The `start` to read the spans of a search's traces from. */
+  const spansStartOf = (rows: ReadonlyArray<TraceListRow>) =>
+    Effect.map(Clock.currentTimeMillis, (now) =>
+      new Date(
+        spansReadStartMs(
+          Math.min(...rows.map((row) => railwayTimestampMs(row.started_at))),
+          now,
+        ),
+      ).toISOString(),
+    );
 
   /** Per-service span counts and the service names of the traces, from one batched spans query per ~70 ids. */
   const summarize = (
@@ -362,7 +372,7 @@ export const makeRailwayTraceBackend = (
   ): Effect.Effect<ReadonlyArray<TraceSummary>, RailwayFailure> =>
     Effect.gen(function* () {
       if (rows.length === 0) return [];
-      const start = earliestStart(rows);
+      const start = yield* spansStartOf(rows);
       const batches = yield* Effect.forEach(
         spansOfTracesQueries(rows.map((row) => row.trace_id)),
         (batch) =>
@@ -439,7 +449,7 @@ export const makeRailwayTraceBackend = (
     Effect.gen(function* () {
       const rows = yield* searchRows(query, false);
       if (rows.length === 0) return [];
-      const start = earliestStart(rows);
+      const start = yield* spansStartOf(rows);
       const batches = yield* Effect.forEach(
         spansOfTracesQueries(rows.map((row) => row.trace_id)),
         (batch) => fetchSpans('railqlSpans', batch.query, start),
@@ -484,7 +494,7 @@ export const makeRailwayTraceBackend = (
         const earliest = Math.min(...located.map((entry) => entry.start));
         groups.push({
           ids: located.map((entry) => entry.id),
-          start: Math.max(retentionStart, earliest - START_MARGIN_MS),
+          start: spansReadStartMs(earliest, now),
         });
       }
       if (unlocated.length > 0) {

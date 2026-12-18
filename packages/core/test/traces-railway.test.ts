@@ -486,6 +486,54 @@ describe('railway searchFullTraces', () => {
   });
 });
 
+describe('span reads after a search', () => {
+  const spanReads = (calls: ReadonlyArray<FakeCall>) =>
+    calls.filter((call) => call.query.startsWith('spans{'));
+
+  test('searchFullTraces reads spans from a margin before the oldest start', async () => {
+    const calls: Array<FakeCall> = [];
+    await run(
+      storeBackend([trace(1), trace(2)], undefined, calls).searchFullTraces(
+        query,
+      ),
+    );
+    expect(spanReads(calls).map((call) => call.variables.s)).toEqual([
+      '2026-12-18T08:59:01.000Z',
+    ]);
+  });
+
+  test('searchTraces counts spans from a margin before the oldest start', async () => {
+    const calls: Array<FakeCall> = [];
+    await run(
+      storeBackend([trace(1), trace(2)], undefined, calls).searchTraces(query),
+    );
+    expect(spanReads(calls).map((call) => call.variables.s)).toEqual([
+      '2026-12-18T08:59:01.000Z',
+    ]);
+  });
+
+  test('the margin does not reach past the retention', async () => {
+    const calls: Array<FakeCall> = [];
+    const startedAt = new Date(Date.now() - 30 * 86_400_000 + 10_000)
+      .toISOString()
+      .replace('T', ' ')
+      .replace('Z', '');
+    const old = trace(1, {
+      startedAt,
+      spans: [span(10, { timestamp: startedAt })],
+    });
+    await run(
+      storeBackend([old], undefined, calls).searchFullTraces({
+        ...query,
+        startTimeMin: new Date(Date.now() - 31 * 86_400_000).toISOString(),
+        startTimeMax: new Date(Date.now() + 86_400_000).toISOString(),
+      }),
+    );
+    const start = Date.parse(String(spanReads(calls)[0]?.variables.s));
+    expect(Math.abs(Date.now() - start - 30 * 86_400_000)).toBeLessThan(5_000);
+  });
+});
+
 describe('railway services and operations', () => {
   const label = (key: string, value: string, display: string | null) => [
     { key, value, display },
