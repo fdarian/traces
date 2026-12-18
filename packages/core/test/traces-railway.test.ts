@@ -343,7 +343,7 @@ describe('railway getTrace', () => {
     const result = await run(
       storeBackend([full], undefined, calls).getTrace(id32(7)),
     );
-    expect(calls[0]?.query).toBe(`spans{trace_id=${id32(7)}}`);
+    expect(calls[0]?.query).toBe(`spans{(trace_id=${id32(7)})}`);
     expect(result.traceId).toBe(id32(7));
     const root = result.spans[0];
     const child = result.spans[1];

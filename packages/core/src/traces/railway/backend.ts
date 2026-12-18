@@ -1,4 +1,13 @@
-import { Clock, Effect, Option, Schema } from 'effect';
+import {
+  Clock,
+  Effect,
+  Exit,
+  Option,
+  Request,
+  RequestResolver,
+  Schema,
+  Semaphore,
+} from 'effect';
 import type { TraceBackend, TraceQuery } from '../../backend.js';
 import {
   TraceBackendBadResponse,
@@ -26,7 +35,6 @@ import {
   type SearchFilters,
   SPAN_COLUMNS,
   SPAN_COUNT_COLUMNS,
-  spansOfTraceQuery,
   spansOfTracesQueries,
   tracesQuery,
 } from './queries.js';
@@ -43,6 +51,8 @@ const PROVIDER = 'railway' as const;
 const MS_PER_DAY = 86_400_000;
 /** Span batches fetched at once: RailQL's rate limits are unobserved, so stay modest. */
 const BATCH_CONCURRENCY = 3;
+/** RailQL allows 16 concurrent queries per workspace, shared with every other command and backend. */
+const MAX_IN_FLIGHT_QUERIES = 4;
 
 const UNAUTHORIZED_HINT =
   'RailQL needs a Railway account or workspace token: project tokens are rejected. A wrong environment id also answers "Not Authorized", so check the environment too';
@@ -159,10 +169,24 @@ const cellsOf = (
     return cells;
   });
 
+/** The spans of one trace: what `getTrace` asks for, answered together with the other traces asked for at the same time. */
+class SpansOfTrace extends Request.Class<
+  { readonly traceId: string },
+  ReadonlyArray<SpanRecord>,
+  RailwayFailure
+> {}
+
 export const makeRailwayTraceBackend = (
-  client: RailwayClient,
+  rawClient: RailwayClient,
   environmentId: string,
 ): TraceBackend => {
+  const queryPermits = Semaphore.makeUnsafe(MAX_IN_FLIGHT_QUERIES);
+  const client: RailwayClient = {
+    query: (operation, document, variables, schema) =>
+      queryPermits.withPermits(1)(
+        rawClient.query(operation, document, variables, schema),
+      ),
+  };
   const invalid = (operation: string, cause: unknown) =>
     new ProviderResponseInvalid({ provider: PROVIDER, operation, cause });
 
@@ -423,6 +447,45 @@ export const makeRailwayTraceBackend = (
       });
     }).pipe(Effect.mapError(toBackendError(environmentId)));
 
+  const spansOfTraceResolver = RequestResolver.make<SpansOfTrace>((entries) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const start = new Date(now - RETENTION_DAYS * MS_PER_DAY).toISOString();
+      const waiting = new Map<string, Array<(typeof entries)[number]>>();
+      for (const entry of entries) {
+        const list = waiting.get(entry.request.traceId) ?? [];
+        list.push(entry);
+        waiting.set(entry.request.traceId, list);
+      }
+      yield* Effect.forEach(
+        spansOfTracesQueries([...waiting.keys()]),
+        (batch) =>
+          fetchSpans('railqlTrace', batch.query, start).pipe(
+            Effect.exit,
+            Effect.flatMap((exit) => {
+              const byTrace = new Map<string, Array<SpanRecord>>();
+              if (Exit.isSuccess(exit)) {
+                for (const record of exit.value) {
+                  const records = byTrace.get(record.trace_id) ?? [];
+                  records.push(record);
+                  byTrace.set(record.trace_id, records);
+                }
+              }
+              return Effect.forEach(batch.traceIds, (id) => {
+                const result = Exit.isSuccess(exit)
+                  ? Exit.succeed(byTrace.get(id) ?? [])
+                  : exit;
+                return Effect.forEach(waiting.get(id) ?? [], (entry) =>
+                  Request.complete(entry, result),
+                );
+              });
+            }),
+          ),
+        { concurrency: BATCH_CONCURRENCY, discard: true },
+      );
+    }),
+  );
+
   const getTrace = (
     traceId: string,
   ): Effect.Effect<Trace, BackendFailure | TraceNotFound> =>
@@ -432,11 +495,9 @@ export const makeRailwayTraceBackend = (
       if (!/^[0-9a-f]+$/.test(id) || /^0+$/.test(id)) {
         return yield* new TraceNotFound({ traceId });
       }
-      const now = yield* Clock.currentTimeMillis;
-      const records = yield* fetchSpans(
-        'railqlTrace',
-        spansOfTraceQuery(id),
-        new Date(now - RETENTION_DAYS * MS_PER_DAY).toISOString(),
+      const records = yield* Effect.request(
+        new SpansOfTrace({ traceId: id }),
+        spansOfTraceResolver,
       ).pipe(Effect.mapError(toBackendError(environmentId)));
       const first = records[0];
       if (first === undefined) return yield* new TraceNotFound({ traceId });

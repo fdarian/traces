@@ -110,9 +110,6 @@ export const tracesQuery = (filters: SearchFilters): string => {
   return `traces{${terms.join(' ')}}`;
 };
 
-export const spansOfTraceQuery = (traceId: string): string =>
-  `spans{trace_id=${traceId}}`;
-
 export const operationsQuery = (service: string): string =>
   `spans{service=${value(service)}} rollup count by top 49 name`;
 
