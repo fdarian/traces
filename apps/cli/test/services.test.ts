@@ -520,28 +520,28 @@ describe('servicesWarnings', () => {
       providers: [
         railwayProvider({
           ...keychainAuth,
-          shadowedSecret: 'mockingbird.railway',
+          shadowedSecret: 'acme.railway',
         }),
         railwayProvider({
           ...keychainAuth,
-          shadowedSecret: 'mockingbird.railway',
+          shadowedSecret: 'acme.railway',
         }),
       ],
     });
     expect(warnings).toEqual([
       {
         kind: 'shadowed',
-        name: 'mockingbird.jaeger',
+        name: 'acme.jaeger',
         path: '/home/me/.config/traces/secrets.json',
         message:
-          'secret "mockingbird.jaeger" is in both /home/me/.config/traces/secrets.json and the keychain; the file wins',
+          'secret "acme.jaeger" is in both /home/me/.config/traces/secrets.json and the keychain; the file wins',
       },
       {
         kind: 'shadowed',
-        name: 'mockingbird.railway',
+        name: 'acme.railway',
         path: '/home/me/.config/traces/secrets.json',
         message:
-          'secret "mockingbird.railway" is in both /home/me/.config/traces/secrets.json and the keychain; the file wins',
+          'secret "acme.railway" is in both /home/me/.config/traces/secrets.json and the keychain; the file wins',
       },
     ]);
   });
@@ -771,9 +771,7 @@ describe('renderServices', () => {
       ),
       plain,
     );
-    expect(output).toContain(
-      '✓ reachable, X-API-Key from file mockingbird.jaeger',
-    );
+    expect(output).toContain('✓ reachable, X-API-Key from file acme.jaeger');
     expect(output).not.toContain('X-API-Key from keychain');
   });
 
@@ -792,10 +790,10 @@ describe('renderServices', () => {
       );
     const output = renderServices(view(true), plain);
     expect(output).toContain(
-      '✗ X-API-Key: keychain mockingbird.jaeger error (User interaction is not allowed. (code: -25308))',
+      '✗ X-API-Key: keychain acme.jaeger error (User interaction is not allowed. (code: -25308))',
     );
     expect(output).toContain(
-      'hint: traces secret set mockingbird.jaeger --insecure-storage',
+      'hint: traces secret set acme.jaeger --insecure-storage',
     );
     expect(renderServices(view(false), plain)).not.toContain('hint:');
   });
