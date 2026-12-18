@@ -470,15 +470,19 @@ export const makeRailwayTraceBackend = (
       }
       // RailQL's rate limit is weighted by the time range a query reads (a 30 day lookback cost ~35 times a 1 hour one when measured), so traces a search found are read from where they began.
       const ids = [...waiting.keys()];
-      const located = ids.filter((id) => knownStarts.has(id));
-      const unlocated = ids.filter((id) => !knownStarts.has(id));
+      const located: Array<{ readonly id: string; readonly start: number }> =
+        [];
+      const unlocated: Array<string> = [];
+      for (const id of ids) {
+        const start = knownStarts.get(id);
+        if (start === undefined) unlocated.push(id);
+        else located.push({ id, start });
+      }
       const groups: Array<{ ids: ReadonlyArray<string>; start: number }> = [];
       if (located.length > 0) {
-        const earliest = Math.min(
-          ...located.map((id) => knownStarts.get(id) ?? retentionStart),
-        );
+        const earliest = Math.min(...located.map((entry) => entry.start));
         groups.push({
-          ids: located,
+          ids: located.map((entry) => entry.id),
           start: Math.max(retentionStart, earliest - START_MARGIN_MS),
         });
       }
