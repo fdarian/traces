@@ -1,6 +1,6 @@
 # Tracing
 
-Per project, optional; trace commands (`spans`, `trace`, the trace side of `errors`) exit 2 without it.
+Per project, optional; trace commands (`spans`, `trace`, the trace side of `errors`) exit 2 without it. A project declares one trace source, or several when its services send spans to different backends. Jaeger is the only provider so far.
 
 ```json
 "tracing": {
@@ -12,6 +12,35 @@ Per project, optional; trace commands (`spans`, `trace`, the trace side of `erro
 
 - `url`: the Jaeger query base URL as exposed to you: a subdomain or proxied path that serves `/api/v3` and `/api/traces` (a reverse-proxy path prefix is kept). `traces services` verifies the URL with one request.
 - Header values: a literal string, `{"env": "NAME"}` or `{"keychain": "<name>"}`. Secrets are read only when a trace command runs, never by log commands.
+
+## Several trace sources
+
+`tracing` can instead be a map of named sources (letters, numbers, `_` and `-`), each shaped like the object above. Each service then names the source it reads with `"tracing": "<source>"`:
+
+```json
+{
+  "tracing": {
+    "main": { "provider": "jaeger", "url": "https://jaeger.example.com" },
+    "edge": { "provider": "jaeger", "url": "https://edge-jaeger.example.com" }
+  },
+  "services": {
+    "web": { "provider": "vercel", "project": "acme-web", "tracing": "main" },
+    "api": { "provider": "railway", "project": "<id>", "service": "api", "tracing": "edge" }
+  }
+}
+```
+
+- The single object is a project with one source named `default`; a service never needs `tracing` while the project has one source.
+- With more than one source, every service must name one, trace-only entries included. Three mistakes are config errors (exit 2) that name the offending `services.<name>.tracing`: a service naming a source the project does not declare, a service setting `tracing` when the project has none, and a service with no `tracing` when the project declares several. An empty map (`"tracing": {}`) is rejected too.
+- Which source a service reads is fixed by its config entry; nothing is discovered. A service bound to a source that does not report its `otelService` shows `– no spans` in `traces services`.
+
+## Which view you get
+
+- `spans <service>` and `errors` read the service's own source. A search row (span count, error count, duration, `services`) describes only what that source holds of the trace, so a trace that continues in another source shows a fragment. `errors` scans each source separately and sets a trace group's `provider` from it; two services in different sources are never merged, even when their `otelService` is the same string.
+- Only `trace <traceId>` crosses sources. It asks every source of the project at once, drops duplicate span ids (the first source in declaration order wins) and prints one tree, so a parent in one source and its child in another join. `--source <name>` (repeatable) asks only those sources; an unknown name exits 2 and the hint lists the declared ones. A span whose parent no source returned prints as a root.
+- When the project declares more than one source, `trace` prints one stderr line per asked source: `main: 12 spans`, `edge: not found`, `edge: unreachable` (also `bad response`, `unauthorized`), followed by an `error:` line with the reason for each failure. A single-source project prints none, so its output is unchanged. This holds even when `--source` narrows a multi-source project to one.
+- Spans from the sources that answered are shown even when another source failed or missed, and the exit code stays 0. `trace` fails only when no source returned spans: every source missed (trace not found, exit 1), or at least one errored, in which case the first error is reported (exit 1, or 3 for `unauthorized`). A tree with unexpected roots usually means a source failed: read the stderr lines.
+- `errors` labels a failing source `error: tracing (<source>): ...` when the project has several, `error: tracing: ...` when it has one.
 
 ## One-time secret setup
 
@@ -25,4 +54,4 @@ pbpaste | traces secret set myapp.jaeger --insecure-storage
 
 The last form writes `~/.config/traces/secrets.json` (plain text, mode 0600) instead of the keychain: use it over SSH or headless, where the keychain cannot prompt. A name in the file wins over the keychain.
 
-`traces services` shows the URL, each referenced secret as present (and from which store) or missing, whether the URL answers (reachable, unauthorized or error), and the `otelService` per service, flagging any Jaeger does not report. A missing secret or env var is reported in that output (the `traces secret set <ref>` fix on the next line) and the command still exits 0.
+`traces services` shows, per source, the URL, each referenced secret as present (and from which store) or missing, whether the URL answers (reachable, unauthorized or error), and the `otelService` per service checked against that service's own source, flagging any the source does not report. A missing secret or env var is reported in that output (the `traces secret set <ref>` fix on the next line) and the command still exits 0.
