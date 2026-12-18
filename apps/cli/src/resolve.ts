@@ -23,6 +23,8 @@ import {
   resolveDefaultConfigPath,
   type SecretRef,
   type ServiceConfig,
+  type TraceSourceConfig,
+  traceSourceName,
   traceSources,
 } from '#/config.ts';
 import {
@@ -476,27 +478,70 @@ export const resolveHeaders = (
     { concurrency: 1 },
   ).pipe(Effect.map((pairs) => Object.fromEntries(pairs)));
 
-const noTracingConfig = (resolved: ResolvedProject) =>
+export const noTracingConfig = (resolved: ResolvedProject) =>
   new UsageError({
     message: `project "${resolved.projectName}" has no tracing config`,
     hint: `add to ${resolved.configSource === 'repo' ? 'the top level of' : 'the project in'} ${resolved.configPath}: ${TRACING_HINT_EXAMPLE}; see \`traces skills get core --file references/tracing.md\``,
   });
 
-/** The project's only source, or its first when it declares several; routing by service replaces this. */
-export const firstTraceSource = (resolved: ResolvedProject) =>
-  Object.values(traceSources(resolved.project.tracing))[0];
+/** The project's only source, or its first when it declares several. `trace` and `services` use it until they read every source. */
+export const firstTraceSource = (resolved: ResolvedProject) => {
+  const first = Object.entries(traceSources(resolved.project.tracing))[0];
+  return first === undefined ? undefined : { name: first[0], config: first[1] };
+};
 
-export const resolveTraceBackend = (resolved: ResolvedProject) =>
+/** A trace source as commands name it: `provider` picks wording and the provider of a trace error group. */
+export interface TraceSourceRef {
+  readonly name: string;
+  readonly provider: TraceSourceConfig['provider'];
+}
+
+export const traceSourceConfig = (
+  resolved: ResolvedProject,
+  sourceName: string,
+) =>
   Effect.gen(function* () {
-    const source = firstTraceSource(resolved);
-    if (source === undefined) {
+    if (resolved.project.tracing === undefined) {
       return yield* noTracingConfig(resolved);
     }
-    const headers = yield* resolveHeaders(source.headers);
-    return yield* makeJaegerBackend({ url: source.url, headers });
+    const declared = traceSources(resolved.project.tracing);
+    const source = declared[sourceName];
+    if (source === undefined) {
+      return yield* new UsageError({
+        message: `project "${resolved.projectName}" has no trace source "${sourceName}"`,
+        hint: `declared sources: ${Object.keys(declared).join(', ')}`,
+      });
+    }
+    return source;
   });
 
-/** Like `resolveService` for trace commands: the service needs no log provider, only an otelService. */
+/** The source a service reads traces from; fails when the project has no `tracing`. */
+const serviceTraceSource = (resolved: ResolvedProject, config: ServiceConfig) =>
+  Effect.gen(function* () {
+    const name = traceSourceName(resolved.project.tracing, config);
+    if (name === undefined) return yield* noTracingConfig(resolved);
+    const source = yield* traceSourceConfig(resolved, name);
+    return { name, provider: source.provider } satisfies TraceSourceRef;
+  });
+
+/** Builds the backend of one named source, switching on its provider like `buildSource` does for logs. */
+export const buildTraceBackend = (
+  resolved: ResolvedProject,
+  sourceName: string,
+) =>
+  Effect.gen(function* () {
+    const source = yield* traceSourceConfig(resolved, sourceName);
+    switch (source.provider) {
+      case 'jaeger': {
+        const headers = yield* resolveHeaders(source.headers);
+        return yield* makeJaegerBackend({ url: source.url, headers });
+      }
+    }
+  });
+
+type TraceBackendEffect = ReturnType<typeof buildTraceBackend>;
+
+/** Like `resolveService` for trace commands: the service needs no log provider, only an otelService; its backend is its source's. */
 export const resolveTraceService = (
   flags: GlobalFlags,
   service: Option.Option<string>,
@@ -504,11 +549,13 @@ export const resolveTraceService = (
   Effect.gen(function* () {
     const resolved = yield* resolveProject(flags);
     const selected = yield* selectService(resolved, service);
-    const backend = yield* resolveTraceBackend(resolved);
+    const source = yield* serviceTraceSource(resolved, selected.config);
+    const backend = yield* buildTraceBackend(resolved, source.name);
     return {
       resolved,
       name: selected.name,
       otelService: otelServiceName(selected.name, selected.config),
+      source,
       backend,
     };
   });
@@ -534,8 +581,9 @@ type LogBuild = ReturnType<typeof buildLogService>;
  * trace side only when the project has `tracing`. A trace-only service takes part in the
  * trace side; naming one when no trace side will run fails like `resolveService`. Each log
  * entry's `build` is deferred so one service's missing token or bad target fails alone
- * instead of aborting the others; the trace backend is resolved once, lazily, because it
- * reads the keychain.
+ * instead of aborting the others; each trace service carries its source's backend, an
+ * effect cached per source because it reads the keychain. Trace services dedupe by source
+ * and otelService: the same name in two sources is two services.
  */
 export const resolveErrorScope = (
   flags: GlobalFlags,
@@ -580,8 +628,22 @@ export const resolveErrorScope = (
     const traceServices: Array<{
       name: string;
       otelService: string;
+      source: TraceSourceRef;
       build: LogBuild | undefined;
+      backend: TraceBackendEffect;
     }> = [];
+    // Built lazily and once per source: building reads the keychain, and services of one source share the backend.
+    const backends = new Map<string, TraceBackendEffect>();
+    const backendOf = (sourceName: string) =>
+      Effect.gen(function* () {
+        const known = backends.get(sourceName);
+        if (known !== undefined) return known;
+        const cached = yield* Effect.cached(
+          buildTraceBackend(resolved, sourceName),
+        );
+        backends.set(sourceName, cached);
+        return cached;
+      });
     const logCandidates = candidates.flatMap((candidate) =>
       hasLogProvider(candidate.config)
         ? [{ name: candidate.name, config: candidate.config }]
@@ -605,13 +667,22 @@ export const resolveErrorScope = (
     if (traceSide) {
       for (const candidate of candidates) {
         const otelService = otelServiceName(candidate.name, candidate.config);
-        if (traceServices.some((known) => known.otelService === otelService)) {
+        const source = yield* serviceTraceSource(resolved, candidate.config);
+        if (
+          traceServices.some(
+            (known) =>
+              known.source.name === source.name &&
+              known.otelService === otelService,
+          )
+        ) {
           continue;
         }
         traceServices.push({
           name: candidate.name,
           otelService,
+          source,
           build: builds.get(candidate.name),
+          backend: yield* backendOf(source.name),
         });
       }
     }
@@ -628,16 +699,10 @@ export const resolveErrorScope = (
       });
     }
 
-    const traceBackend =
-      traceServices.length === 0
-        ? undefined
-        : yield* Effect.cached(resolveTraceBackend(resolved));
     return {
       resolved,
       entries: logEntries,
       traces:
-        traceBackend === undefined
-          ? undefined
-          : { services: traceServices, backend: traceBackend },
+        traceServices.length === 0 ? undefined : { services: traceServices },
     };
   });

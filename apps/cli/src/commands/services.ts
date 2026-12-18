@@ -33,11 +33,11 @@ import {
   stdoutIsTerminal,
 } from '#/output.ts';
 import {
+  buildTraceBackend,
   firstTraceSource,
   globalOptions,
   type ResolvedProject,
   resolveProject,
-  resolveTraceBackend,
 } from '#/resolve.ts';
 import { keychainCantPrompt, Secrets } from '#/secrets.ts';
 import { stdoutStyle } from '#/style.ts';
@@ -113,8 +113,8 @@ const headerStatus = (name: string, value: HeaderValue) => {
 const CHECK_TIMEOUT_SECONDS = 5;
 
 /** One `listServices` call, run only for a project with `tracing`; every failure becomes a status rather than aborting the command. */
-const checkTracing = (resolved: ResolvedProject) =>
-  resolveTraceBackend(resolved).pipe(
+const checkTracing = (resolved: ResolvedProject, sourceName: string) =>
+  buildTraceBackend(resolved, sourceName).pipe(
     Effect.flatMap((backend) =>
       backend.listServices.pipe(
         Effect.timeout(`${CHECK_TIMEOUT_SECONDS} seconds`),
@@ -135,13 +135,17 @@ const checkTracing = (resolved: ResolvedProject) =>
     ),
   );
 
-const tracingStatus = (resolved: ResolvedProject, tracing: TraceSourceConfig) =>
+const tracingStatus = (
+  resolved: ResolvedProject,
+  sourceName: string,
+  tracing: TraceSourceConfig,
+) =>
   Effect.all({
     headers: Effect.forEach(
       Object.entries(tracing.headers ?? {}),
       ([name, value]) => headerStatus(name, value),
     ),
-    check: checkTracing(resolved),
+    check: checkTracing(resolved, sourceName),
   }).pipe(
     Effect.map(
       (status): TracingStatus => ({
@@ -166,7 +170,7 @@ export const servicesCommand = Command.make(
       const tracing =
         source === undefined
           ? undefined
-          : yield* tracingStatus(resolved, source);
+          : yield* tracingStatus(resolved, source.name, source.config);
       const jaegerServices =
         tracing?.check.status === 'reachable'
           ? tracing.check.services

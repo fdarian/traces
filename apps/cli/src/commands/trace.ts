@@ -4,9 +4,11 @@ import { Argument, Command } from 'effect/cli';
 import { UsageError } from '#/errors.ts';
 import { formatSpanTree, outputMode } from '#/output.ts';
 import {
+  buildTraceBackend,
+  firstTraceSource,
   globalOptions,
+  noTracingConfig,
   resolveProject,
-  resolveTraceBackend,
 } from '#/resolve.ts';
 
 const TRACE_ID = /^[0-9a-f]{16}(?:[0-9a-f]{16})?$/i;
@@ -29,7 +31,10 @@ export const traceCommand = Command.make('trace', traceOptions, (args) =>
       });
     }
     const resolved = yield* resolveProject(args);
-    const backend = yield* resolveTraceBackend(resolved);
+    // Until `trace` reads every source, it reads the project's first.
+    const source = firstTraceSource(resolved);
+    if (source === undefined) return yield* noTracingConfig(resolved);
+    const backend = yield* buildTraceBackend(resolved, source.name);
     const rows = toSpanRows(yield* backend.getTrace(args.traceId));
 
     if (outputMode(args.json) === 'json') {
@@ -43,7 +48,9 @@ export const traceCommand = Command.make('trace', traceOptions, (args) =>
     }
   }),
 ).pipe(
-  Command.withShortDescription('show one trace as a span tree from Jaeger'),
+  Command.withShortDescription(
+    'show one trace as a span tree from a trace source',
+  ),
   Command.withDescription(
     'Fetch every span of one trace, ordered depth first. No service is needed; the project is still resolved for its `tracing` block.',
   ),

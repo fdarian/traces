@@ -30,10 +30,17 @@ import {
   stdoutIsTerminal,
   windowSpansDays,
 } from '#/output.ts';
-import { globalOptions, resolveTraceService } from '#/resolve.ts';
+import {
+  globalOptions,
+  resolveTraceService,
+  type TraceSourceRef,
+} from '#/resolve.ts';
 import { parseDuration, parseInstant, requireWindow } from '#/time.ts';
 
-const parseAttributes = (pairs: ReadonlyArray<string>) =>
+const parseAttributes = (
+  pairs: ReadonlyArray<string>,
+  provider: TraceSourceRef['provider'],
+) =>
   Effect.gen(function* () {
     const attributes = new Map<string, string>();
     for (const pair of pairs) {
@@ -48,7 +55,10 @@ const parseAttributes = (pairs: ReadonlyArray<string>) =>
       if (attributes.has(key)) {
         return yield* new UsageError({
           message: `--attr "${key}" is given twice`,
-          hint: 'Jaeger matches each attribute key once; pass it a single time',
+          hint:
+            provider === 'jaeger'
+              ? 'Jaeger matches each attribute key once; pass it a single time'
+              : 'pass each attribute key a single time',
         });
       }
       attributes.set(key, pair.slice(separator + 1));
@@ -99,7 +109,7 @@ export const spansOptions = {
   ),
   attr: Flag.String('attr').pipe(
     Flag.withDescription(
-      'only traces with a span attribute equal to the value (k=v); repeat for several. Without /api/traces on tracing.url it reads whole traces through /api/v3 and matches on the client (slower)',
+      'only traces with a span attribute equal to the value (k=v); repeat for several. On Jaeger without /api/traces on tracing.url, whole traces are read through /api/v3 and matched on the client (slower)',
     ),
     Flag.atLeast(0),
   ),
@@ -142,7 +152,6 @@ export const spansCommand = Command.make('spans', spansOptions, (args) =>
         hint: 'swap them, or drop one',
       });
     }
-    const attributes = yield* parseAttributes(args.attr);
     const resumed = Option.isSome(args.cursor)
       ? yield* decodeCursor(args.cursor.value).pipe(
           Effect.flatMap(fromTraceCursor),
@@ -162,6 +171,10 @@ export const spansCommand = Command.make('spans', spansOptions, (args) =>
     yield* requireWindow(since, until, now);
 
     const service = yield* resolveTraceService(args, args.service);
+    const attributes = yield* parseAttributes(
+      args.attr,
+      service.source.provider,
+    );
     const windowEnd = (until ?? now).toISOString();
     const query = {
       service: service.otelService,
@@ -256,7 +269,7 @@ export const spansCommand = Command.make('spans', spansOptions, (args) =>
           : `in the scanned range (${result.next.before} to ${resumed?.resume.before ?? windowEnd}); more below`;
       yield* emptyNotice(
         searched,
-        `for ${service.otelService} (jaeger) ${window}`,
+        `for ${service.otelService} (${service.source.provider}) ${window}`,
       );
     }
     if (result.capped) {
@@ -293,7 +306,7 @@ export const spansCommand = Command.make('spans', spansOptions, (args) =>
   }),
 ).pipe(
   Command.withShortDescription(
-    'search traces of a service in Jaeger, oldest to newest',
+    'search traces of a service in its trace source, oldest to newest',
   ),
   Command.withDescription(
     `List traces that touch a service's otelService, one summary per trace. Default: the last ${DEFAULT_WINDOW}. Needs a \`tracing\` block in the project config.`,

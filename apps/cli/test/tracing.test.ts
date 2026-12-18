@@ -15,12 +15,12 @@ import { EnvVarMissing, UsageError } from '#/errors.ts';
 import { EXIT_CODES, renderError } from '#/output.ts';
 import {
   buildSource,
+  buildTraceBackend,
   type ResolvedProject,
   requireLogProvider,
   resolveErrorScope,
   resolveHeaders,
   resolveRailwayClient,
-  resolveTraceBackend,
 } from '#/resolve.ts';
 import { SecretMissing, SecretStoreError, Secrets } from '#/secrets.ts';
 
@@ -148,10 +148,10 @@ const resolvedProject = (
   },
 });
 
-describe('resolveTraceBackend', () => {
+describe('buildTraceBackend', () => {
   test('a project without tracing is a usage error naming the project and config', async () => {
     const result = await Effect.runPromise(
-      resolveTraceBackend(resolvedProject(undefined)).pipe(
+      buildTraceBackend(resolvedProject(undefined), 'default').pipe(
         Effect.provide(
           Layer.mergeAll(fakeSecrets({}).layer, FetchHttpClient.layer),
         ),
@@ -171,12 +171,13 @@ describe('resolveTraceBackend', () => {
 
   test('a missing header secret fails before any request', async () => {
     const result = await Effect.runPromise(
-      resolveTraceBackend(
+      buildTraceBackend(
         resolvedProject({
           provider: 'jaeger',
           url: 'https://j.example.com',
           headers: { 'X-API-Key': { keychain: 'app.jaeger' } },
         }),
+        'default',
       ).pipe(
         Effect.provide(
           Layer.mergeAll(fakeSecrets({}).layer, FetchHttpClient.layer),
@@ -192,12 +193,13 @@ describe('resolveTraceBackend', () => {
 
   test('builds a backend when every header resolves', async () => {
     const backend = await Effect.runPromise(
-      resolveTraceBackend(
+      buildTraceBackend(
         resolvedProject({
           provider: 'jaeger',
           url: 'https://j.example.com/~/jaeger',
           headers: { 'X-API-Key': { keychain: 'app.jaeger' } },
         }),
+        'default',
       ).pipe(
         Effect.provide(
           Layer.mergeAll(
