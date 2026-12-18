@@ -1,0 +1,455 @@
+import { Clock, Effect, Option, Schema } from 'effect';
+import type { TraceBackend, TraceQuery } from '../../backend.js';
+import {
+  TraceBackendBadResponse,
+  TraceBackendUnauthorized,
+  TraceBackendUnreachable,
+  TraceNotFound,
+} from '../../errors.js';
+import {
+  type ProviderError,
+  ProviderResponseInvalid,
+} from '../../logs/errors.js';
+import type { RailwayClient } from '../../logs/railway/client.js';
+import type { Span, Trace, TraceSummary } from '../../model.js';
+import { mapSpan, mapTraceSummary, serviceNameOf } from './map.js';
+import {
+  DEFAULT_LIMIT,
+  MAX_QUERY_LENGTH,
+  MAX_ROWS,
+  operationsQuery,
+  parseDurationMs,
+  RETENTION_DAYS,
+  rowsDocument,
+  SERIES_DOCUMENT,
+  SERVICES_QUERY,
+  type SearchFilters,
+  SPAN_COLUMNS,
+  SPAN_COUNT_COLUMNS,
+  spansOfTraceQuery,
+  spansOfTracesQueries,
+  tracesQuery,
+} from './queries.js';
+import {
+  RowsData,
+  railwayTimestampMs,
+  SeriesData,
+  SpanRecord,
+  SpanServiceRow,
+  TraceListRow,
+} from './schema.js';
+
+const PROVIDER = 'railway' as const;
+const MS_PER_DAY = 86_400_000;
+/** Span batches fetched at once: RailQL's rate limits are unobserved, so stay modest. */
+const BATCH_CONCURRENCY = 3;
+
+const UNAUTHORIZED_HINT =
+  'RailQL needs a Railway account or workspace token: project tokens are rejected. A wrong environment id also answers "Not Authorized", so check the environment too';
+
+/** A failure inside the adapter: the client's, or our own bad request or response. */
+type RailwayFailure = ProviderError | TraceBackendBadResponse;
+
+type BackendFailure =
+  | TraceBackendUnreachable
+  | TraceBackendBadResponse
+  | TraceBackendUnauthorized;
+
+const HTTP_FAILURE = /^[^:]+: HTTP (\d{3}): ([\s\S]*)$/;
+
+const toBackendError =
+  (environmentId: string) =>
+  (error: RailwayFailure): BackendFailure => {
+    switch (error._tag) {
+      case 'TraceBackendBadResponse':
+        return error;
+      case 'ProviderAuthError':
+        return new TraceBackendUnauthorized({
+          status: 401,
+          url: `railway:environment/${environmentId}`,
+          hint: UNAUTHORIZED_HINT,
+        });
+      case 'ProviderRequestError': {
+        const match =
+          error.cause instanceof Error
+            ? HTTP_FAILURE.exec(error.cause.message)
+            : null;
+        const status = match?.[1];
+        const detail = match?.[2];
+        if (status === undefined || detail === undefined) {
+          return new TraceBackendUnreachable({ cause: error.cause });
+        }
+        return new TraceBackendBadResponse({
+          cause: error.cause,
+          status: Number(status),
+          body: detail.replace(/\s+/g, ' ').trim().slice(0, 120),
+        });
+      }
+      case 'ProviderResponseInvalid':
+        return new TraceBackendBadResponse({
+          cause: error.cause,
+          status: 200,
+          body: `${error.operation}: response did not match the expected shape`,
+        });
+      case 'ProviderToolMissing':
+      case 'ProviderNotFound':
+        return new TraceBackendUnreachable({ cause: error });
+    }
+  };
+
+const badRequest = (message: string): TraceBackendBadResponse =>
+  new TraceBackendBadResponse({
+    cause: new Error(message),
+    status: 400,
+    body: message,
+  });
+
+/** RailQL answers a filter on a service it does not know with an error, where Jaeger answers with nothing. */
+const isUnknownService = (error: RailwayFailure): boolean =>
+  error._tag === 'ProviderRequestError' &&
+  error.cause instanceof Error &&
+  /No service named/.test(error.cause.message);
+
+const emptyWhenServiceUnknown =
+  <A>(empty: A) =>
+  (
+    effect: Effect.Effect<A, RailwayFailure>,
+  ): Effect.Effect<A, RailwayFailure> =>
+    effect.pipe(
+      Effect.catchTag('ProviderRequestError', (error) =>
+        isUnknownService(error) ? Effect.succeed(empty) : error,
+      ),
+    );
+
+interface RowsRequest<A> {
+  readonly operation: string;
+  readonly query: string;
+  readonly start: string;
+  /** Exclusive, like RailQL's `endDate`. */
+  readonly end?: string;
+  readonly columns?: ReadonlyArray<string>;
+  /** `Number.POSITIVE_INFINITY` reads the whole result. */
+  readonly limit: number;
+  readonly schema: Schema.Decoder<A>;
+  /** Identifies a row: the page cursor is inclusive, so a row can come twice. */
+  readonly key: (row: A) => string;
+}
+
+const cellsOf = (
+  result: RowsData['railqlQuery'],
+): ReadonlyArray<Record<string, unknown>> =>
+  result.rows.map((row) => {
+    const cells: Record<string, unknown> = {};
+    result.columns.forEach((column, index) => {
+      cells[column.name] = row.values[index];
+      cells[`${column.name}_display`] =
+        row.display === undefined || row.display === null
+          ? null
+          : (row.display[index] ?? null);
+    });
+    return cells;
+  });
+
+export const makeRailwayTraceBackend = (
+  client: RailwayClient,
+  environmentId: string,
+): TraceBackend => {
+  const invalid = (operation: string, cause: unknown) =>
+    new ProviderResponseInvalid({ provider: PROVIDER, operation, cause });
+
+  const fetchRows = <A>(
+    request: RowsRequest<A>,
+  ): Effect.Effect<ReadonlyArray<A>, RailwayFailure> =>
+    Effect.gen(function* () {
+      if (request.query.length > MAX_QUERY_LENGTH) {
+        return yield* badRequest(
+          `RailQL query is ${request.query.length} characters, over the ${MAX_QUERY_LENGTH} limit`,
+        );
+      }
+      const document = rowsDocument(request.columns);
+      const collected: Array<A> = [];
+      const seen = new Set<string>();
+      let cursor: string | undefined;
+      while (collected.length < request.limit) {
+        const remaining = request.limit - collected.length;
+        const data = yield* client.query(
+          request.operation,
+          document,
+          {
+            e: environmentId,
+            q: request.query,
+            s: request.start,
+            en: request.end,
+            o: Math.min(MAX_ROWS, remaining + (cursor === undefined ? 0 : 1)),
+            c: cursor,
+          },
+          RowsData,
+        );
+        const result = data.railqlQuery;
+        const rows = yield* Schema.decodeUnknownEffect(
+          Schema.Array(request.schema),
+        )(cellsOf(result)).pipe(
+          Effect.mapError((cause) => invalid(request.operation, cause)),
+        );
+        let added = 0;
+        for (const row of rows) {
+          const key = request.key(row);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          collected.push(row);
+          added += 1;
+        }
+        if (!result.hasMore.older) break;
+        if (added === 0 || result.cursors.oldest === null) {
+          return yield* invalid(
+            request.operation,
+            new Error(
+              'RailQL reported more rows but its cursor did not advance',
+            ),
+          );
+        }
+        cursor = result.cursors.oldest;
+      }
+      return collected.slice(0, request.limit);
+    });
+
+  const fetchSeriesLabels = (
+    operation: string,
+    query: string,
+  ): Effect.Effect<ReadonlyArray<string>, RailwayFailure> =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const data = yield* client.query(
+        operation,
+        SERIES_DOCUMENT,
+        {
+          e: environmentId,
+          q: query,
+          s: new Date(now - RETENTION_DAYS * MS_PER_DAY).toISOString(),
+          st: RETENTION_DAYS * 86_400,
+        },
+        SeriesData,
+      );
+      // The series RailQL adds past `top 49` ("other") has no labels.
+      return data.railqlQuery.series.flatMap((series) =>
+        series.labels.slice(0, 1).map((label) => label.display ?? label.value),
+      );
+    });
+
+  const searchWindow = (
+    query: TraceQuery,
+  ): Effect.Effect<
+    { readonly start: string; readonly end: string },
+    TraceBackendBadResponse
+  > => {
+    const startMs = Date.parse(query.startTimeMin);
+    const endMs = Date.parse(query.startTimeMax);
+    if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
+      return badRequest(
+        `cannot read the search window ${query.startTimeMin} to ${query.startTimeMax}`,
+      );
+    }
+    // `Date.parse` floors to the millisecond and `endDate` is exclusive, so the bound's own millisecond needs the +1.
+    return Effect.succeed({
+      start: new Date(startMs).toISOString(),
+      end: new Date(endMs + 1).toISOString(),
+    });
+  };
+
+  const durationMs = (
+    name: string,
+    text: string | undefined,
+  ): Effect.Effect<number | undefined, TraceBackendBadResponse> => {
+    if (text === undefined) return Effect.succeed(undefined);
+    const parsed = parseDurationMs(text);
+    return parsed === undefined
+      ? badRequest(`cannot parse ${name} "${text}"`)
+      : Effect.succeed(parsed);
+  };
+
+  const filtersOf = (
+    query: TraceQuery,
+    tags: boolean,
+  ): Effect.Effect<SearchFilters, TraceBackendBadResponse> =>
+    Effect.gen(function* () {
+      const minDurationMs = yield* durationMs('minDuration', query.minDuration);
+      const maxDurationMs = yield* durationMs('maxDuration', query.maxDuration);
+      return {
+        service: query.service,
+        operation: query.operation,
+        minDurationMs,
+        maxDurationMs,
+        ...(tags
+          ? { attributes: query.attributes, errorsOnly: query.errorsOnly }
+          : {}),
+      };
+    });
+
+  /** The newest `query.limit` traces of the window, as `traces{}` rows. */
+  const searchRows = (
+    query: TraceQuery,
+    tags: boolean,
+  ): Effect.Effect<ReadonlyArray<TraceListRow>, RailwayFailure> =>
+    Effect.gen(function* () {
+      const limit = query.limit ?? DEFAULT_LIMIT;
+      if (limit < 1) return [];
+      const window = yield* searchWindow(query);
+      const filters = yield* filtersOf(query, tags);
+      return yield* fetchRows({
+        operation: 'railqlTraces',
+        query: tracesQuery(filters),
+        start: window.start,
+        end: window.end,
+        limit,
+        schema: TraceListRow,
+        key: (row) => row.trace_id,
+      });
+    }).pipe(emptyWhenServiceUnknown<ReadonlyArray<TraceListRow>>([]));
+
+  const earliestStart = (rows: ReadonlyArray<TraceListRow>): string =>
+    new Date(
+      Math.min(...rows.map((row) => railwayTimestampMs(row.started_at))),
+    ).toISOString();
+
+  /** Per-service span counts and the service names of the traces, from one batched spans query per ~70 ids. */
+  const summarize = (
+    rows: ReadonlyArray<TraceListRow>,
+  ): Effect.Effect<ReadonlyArray<TraceSummary>, RailwayFailure> =>
+    Effect.gen(function* () {
+      if (rows.length === 0) return [];
+      const start = earliestStart(rows);
+      const batches = yield* Effect.forEach(
+        spansOfTracesQueries(rows.map((row) => row.trace_id)),
+        (batch) =>
+          fetchRows({
+            operation: 'railqlSpanServices',
+            query: batch.query,
+            start,
+            columns: SPAN_COUNT_COLUMNS,
+            limit: Number.POSITIVE_INFINITY,
+            schema: SpanServiceRow,
+            key: (row) => `${row.trace_id}/${row.span_id}`,
+          }),
+        { concurrency: BATCH_CONCURRENCY },
+      );
+      const counts = new Map<string, Map<string, number>>();
+      const names = new Map<string, string>();
+      for (const row of batches.flat()) {
+        const name = serviceNameOf(row.service_display, row.service);
+        if (row.service !== null && row.service_display !== null) {
+          names.set(row.service, row.service_display);
+        }
+        const perTrace = counts.get(row.trace_id) ?? new Map<string, number>();
+        perTrace.set(name, (perTrace.get(name) ?? 0) + 1);
+        counts.set(row.trace_id, perTrace);
+      }
+      return rows.map((row) =>
+        mapTraceSummary(
+          row,
+          counts.get(row.trace_id) ?? new Map<string, number>(),
+          row.root_service === null || row.root_service === ''
+            ? undefined
+            : serviceNameOf(
+                names.get(row.root_service) ?? null,
+                row.root_service,
+              ),
+        ),
+      );
+    });
+
+  const fetchSpans = (
+    operation: string,
+    query: string,
+    start: string,
+  ): Effect.Effect<ReadonlyArray<SpanRecord>, RailwayFailure> =>
+    fetchRows({
+      operation,
+      query,
+      start,
+      columns: SPAN_COLUMNS,
+      limit: Number.POSITIVE_INFINITY,
+      schema: SpanRecord,
+      key: (row) => `${row.trace_id}/${row.span_id}`,
+    });
+
+  const byStart = (left: Span, right: Span): number => {
+    const difference =
+      BigInt(left.startTimeUnixNano) - BigInt(right.startTimeUnixNano);
+    return difference < 0n ? -1 : difference > 0n ? 1 : 0;
+  };
+
+  const searchTracesWith =
+    (tags: boolean) =>
+    (
+      query: TraceQuery,
+    ): Effect.Effect<ReadonlyArray<TraceSummary>, BackendFailure> =>
+      searchRows(query, tags).pipe(
+        Effect.flatMap(summarize),
+        Effect.mapError(toBackendError(environmentId)),
+      );
+
+  const searchFullTraces = (
+    query: TraceQuery,
+  ): Effect.Effect<ReadonlyArray<Trace>, BackendFailure> =>
+    Effect.gen(function* () {
+      const rows = yield* searchRows(query, false);
+      if (rows.length === 0) return [];
+      const start = earliestStart(rows);
+      const batches = yield* Effect.forEach(
+        spansOfTracesQueries(rows.map((row) => row.trace_id)),
+        (batch) => fetchSpans('railqlSpans', batch.query, start),
+        { concurrency: BATCH_CONCURRENCY },
+      );
+      const spansByTrace = new Map<string, Array<Span>>();
+      for (const record of batches.flat()) {
+        const spans = spansByTrace.get(record.trace_id) ?? [];
+        spans.push(mapSpan(record));
+        spansByTrace.set(record.trace_id, spans);
+      }
+      return rows.flatMap((row): ReadonlyArray<Trace> => {
+        const spans = spansByTrace.get(row.trace_id);
+        return spans === undefined
+          ? []
+          : [{ traceId: row.trace_id, spans: spans.sort(byStart) }];
+      });
+    }).pipe(Effect.mapError(toBackendError(environmentId)));
+
+  const getTrace = (
+    traceId: string,
+  ): Effect.Effect<Trace, BackendFailure | TraceNotFound> =>
+    Effect.gen(function* () {
+      const id = traceId.toLowerCase();
+      // Not hex would reach the query text, and the zero id is Railway's bucket for spans without context, not a trace.
+      if (!/^[0-9a-f]+$/.test(id) || /^0+$/.test(id)) {
+        return yield* new TraceNotFound({ traceId });
+      }
+      const now = yield* Clock.currentTimeMillis;
+      const records = yield* fetchSpans(
+        'railqlTrace',
+        spansOfTraceQuery(id),
+        new Date(now - RETENTION_DAYS * MS_PER_DAY).toISOString(),
+      ).pipe(Effect.mapError(toBackendError(environmentId)));
+      const first = records[0];
+      if (first === undefined) return yield* new TraceNotFound({ traceId });
+      return {
+        traceId: first.trace_id,
+        spans: records.map(mapSpan).sort(byStart),
+      };
+    });
+
+  return {
+    listServices: fetchSeriesLabels('railqlServices', SERVICES_QUERY).pipe(
+      Effect.mapError(toBackendError(environmentId)),
+    ),
+    listOperations: (service) =>
+      fetchSeriesLabels('railqlOperations', operationsQuery(service)).pipe(
+        emptyWhenServiceUnknown<ReadonlyArray<string>>([]),
+        Effect.mapError(toBackendError(environmentId)),
+      ),
+    searchTraces: searchTracesWith(true),
+    searchFullTraces,
+    searchTagged: (query) =>
+      searchTracesWith(true)(query).pipe(Effect.map(Option.some)),
+    getTrace,
+  };
+};

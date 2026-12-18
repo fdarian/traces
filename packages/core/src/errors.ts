@@ -30,5 +30,7 @@ export class TraceBackendUnauthorized extends Schema.TaggedError<TraceBackendUna
   {
     status: Schema.Number,
     url: Schema.String,
+    /** What to check for a backend whose rejection has a known cause; the generic hint applies when unset. */
+    hint: Schema.optional(Schema.String),
   },
 ) {}
