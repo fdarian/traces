@@ -1,6 +1,6 @@
 # Tracing
 
-Per project, optional; trace commands (`spans`, `trace`, the trace side of `errors`) exit 2 without it. A project declares one trace source, or several when its services send spans to different backends. Jaeger is the only provider so far.
+Per project, optional; trace commands (`spans`, `trace`, the trace side of `errors`) exit 2 without it. A project declares one trace source, or several when its services send spans to different backends. Providers: `jaeger` and `railway` (Railway's own trace store).
 
 ```json
 "tracing": {
@@ -13,15 +13,30 @@ Per project, optional; trace commands (`spans`, `trace`, the trace side of `erro
 - `url`: the Jaeger query base URL as exposed to you: a subdomain or proxied path that serves `/api/v3` and `/api/traces` (a reverse-proxy path prefix is kept). `traces services` verifies the URL with one request.
 - Header values: a literal string, `{"env": "NAME"}` or `{"keychain": "<name>"}`. Secrets are read only when a trace command runs, never by log commands.
 
+## Railway as a trace source
+
+```json
+"railway": { "auth": { "keychain": "myapp.railway" } },
+"tracing": { "provider": "railway", "project": "<railway project id>", "environment": "production" }
+```
+
+- Reads the spans Railway stores for the project's services; nothing to run besides tracing enabled on the Railway side. It reuses the project's `railway.auth` (the same token or `"cli"` login Railway services use) and, like a Railway service, resolves `environment` (a name or an id; default `production`) and lets the global `--env <name>` override it. A project that reads Railway traces needs `railway.auth`; without it the trace commands fail like a Railway service does.
+- The token must be a Railway account or workspace token: Railway's query API rejects project tokens, and an environment it does not recognize also answers "Not Authorized". Both surface as `tracing backend rejected the credentials` (exit 3) with that hint.
+- A service's `otelService` is its **Railway service name** (the name `traces services` lists under the source), not the OTel `service.name`; spans from Railway's edge proxy are filed under `railway-edge`. Bind a Railway service with `"otelService": "<railway service name>"`; the service key is used when it is the same.
+- Span start times have millisecond precision (Jaeger's are nanoseconds), so spans of one trace can tie on start time. Retention is the Railway plan's, at most 30 days read; older traces come back not found.
+- Railway files every span that lacks a propagated trace context under the all-zero trace id. That pseudo-trace is left out of `spans` and `errors`, and `trace 00000000000000000000000000000000` reports it not found. Only spans that carry a propagated W3C trace id form a trace, which is what lets `trace <id>` join them to spans another source holds.
+- `--attr`, `--errors`, `--op`, `--min-duration` and `--max-duration` work as on Jaeger; attributes match span attributes.
+- Railway rate-limits the API per workspace; a large `errors` scan over several services can hit it.
+
 ## Several trace sources
 
-`tracing` can instead be a map of named sources (letters, numbers, `_` and `-`), each shaped like the object above. Each service then names the source it reads with `"tracing": "<source>"`:
+`tracing` can instead be a map of named sources (letters, numbers, `_` and `-`), each shaped like one of the objects above. Each service then names the source it reads with `"tracing": "<source>"`:
 
 ```json
 {
   "tracing": {
     "main": { "provider": "jaeger", "url": "https://jaeger.example.com" },
-    "edge": { "provider": "jaeger", "url": "https://edge-jaeger.example.com" }
+    "edge": { "provider": "railway", "project": "<railway project id>", "environment": "production" }
   },
   "services": {
     "web": { "provider": "vercel", "project": "acme-web", "tracing": "main" },
@@ -54,4 +69,4 @@ pbpaste | traces secret set myapp.jaeger --insecure-storage
 
 The last form writes `~/.config/traces/secrets.json` (plain text, mode 0600) instead of the keychain: use it over SSH or headless, where the keychain cannot prompt. A name in the file wins over the keychain.
 
-`traces services` shows, per source, the URL, each referenced secret as present (and from which store) or missing, whether the URL answers (reachable, unauthorized or error), and the `otelService` per service checked against that service's own source, flagging any the source does not report. A missing secret or env var is reported in that output (the `traces secret set <ref>` fix on the next line) and the command still exits 0.
+`traces services` shows, per source, the URL (a Railway source shows its project and environment instead), each referenced secret as present (and from which store) or missing, whether the URL answers (reachable, unauthorized or error), and the `otelService` per service checked against that service's own source, flagging any the source does not report. A missing secret or env var is reported in that output (the `traces secret set <ref>` fix on the next line) and the command still exits 0.

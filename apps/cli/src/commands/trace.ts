@@ -6,7 +6,7 @@ import {
   stitchTrace,
   toSpanRows,
 } from '@traces/core';
-import { Console, Effect } from 'effect';
+import { Console, Effect, type Option } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
 import { traceSources } from '#/config.ts';
 import { UsageError } from '#/errors.ts';
@@ -71,11 +71,12 @@ const stitchSources = (
   resolved: ResolvedProject,
   selected: ReadonlyArray<string>,
   traceId: string,
+  env: Option.Option<string>,
 ) =>
   Effect.gen(function* () {
     // Built one after another: building may read the keychain.
     const built = yield* Effect.forEach(selected, (name) =>
-      buildTraceBackend(resolved, name).pipe(
+      buildTraceBackend(resolved, name, env).pipe(
         Effect.map((backend) => ({ name, backend })),
         Effect.result,
         Effect.map((result) => ({ name, result })),
@@ -135,7 +136,12 @@ export const traceCommand = Command.make('trace', traceOptions, (args) =>
       args.source.length === 0
         ? declared
         : declared.filter((name) => args.source.includes(name));
-    const stitched = yield* stitchSources(resolved, selected, args.traceId);
+    const stitched = yield* stitchSources(
+      resolved,
+      selected,
+      args.traceId,
+      args.env,
+    );
     const result = yield* stitchResult(stitched, args.traceId).pipe(
       Effect.result,
     );

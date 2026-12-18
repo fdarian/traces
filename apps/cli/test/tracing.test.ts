@@ -151,9 +151,17 @@ const resolvedProject = (
 describe('buildTraceBackend', () => {
   test('a project without tracing is a usage error naming the project and config', async () => {
     const result = await Effect.runPromise(
-      buildTraceBackend(resolvedProject(undefined), 'default').pipe(
+      buildTraceBackend(
+        resolvedProject(undefined),
+        'default',
+        Option.none(),
+      ).pipe(
         Effect.provide(
-          Layer.mergeAll(fakeSecrets({}).layer, FetchHttpClient.layer),
+          Layer.mergeAll(
+            fakeSecrets({}).layer,
+            FetchHttpClient.layer,
+            BunServices.layer,
+          ),
         ),
         Effect.result,
       ),
@@ -178,9 +186,14 @@ describe('buildTraceBackend', () => {
           headers: { 'X-API-Key': { keychain: 'app.jaeger' } },
         }),
         'default',
+        Option.none(),
       ).pipe(
         Effect.provide(
-          Layer.mergeAll(fakeSecrets({}).layer, FetchHttpClient.layer),
+          Layer.mergeAll(
+            fakeSecrets({}).layer,
+            FetchHttpClient.layer,
+            BunServices.layer,
+          ),
         ),
         Effect.result,
       ),
@@ -200,11 +213,13 @@ describe('buildTraceBackend', () => {
           headers: { 'X-API-Key': { keychain: 'app.jaeger' } },
         }),
         'default',
+        Option.none(),
       ).pipe(
         Effect.provide(
           Layer.mergeAll(
             fakeSecrets({ 'app.jaeger': 'tok' }).layer,
             FetchHttpClient.layer,
+            BunServices.layer,
           ),
         ),
       ),

@@ -237,7 +237,10 @@ describe('config decode: tracing', () => {
     );
     expect(result._tag).toBe('Success');
     if (result._tag === 'Success') {
-      expect(result.success.projects.app?.tracing?.headers).toEqual({
+      const tracing = result.success.projects.app?.tracing;
+      expect(
+        tracing !== undefined && 'headers' in tracing && tracing.headers,
+      ).toEqual({
         'X-Literal': 'abc',
         'X-Env': { env: 'JAEGER_TOKEN' },
         'X-API-Key': { keychain: 'app.jaeger' },
@@ -460,6 +463,64 @@ describe('config decode: named trace sources', () => {
       ),
     );
     expect(failure.message).toContain('main');
+  });
+});
+
+describe('config decode: railway trace source', () => {
+  const railway = {
+    provider: 'railway' as const,
+    project: 'df361d61-2d2a-4838-9295-cd227871305b',
+    environment: 'production',
+  };
+
+  test('the single form is a source named default, environment optional', async () => {
+    for (const source of [
+      railway,
+      { provider: 'railway' as const, project: 'p' },
+    ]) {
+      const result = await decode(project({ tracing: source }));
+      expect(result._tag).toBe('Success');
+      if (result._tag === 'Success') {
+        expect(traceSources(result.success.projects.app?.tracing)).toEqual({
+          default: source,
+        });
+      }
+    }
+  });
+
+  test('a map mixes jaeger and railway sources', async () => {
+    const tracing = {
+      main: { provider: 'jaeger' as const, url: 'https://j.example.com' },
+      rw: railway,
+    };
+    const result = await decode(
+      project({
+        tracing,
+        services: {
+          web: { provider: 'vercel', project: 'p', tracing: 'main' },
+          api: { otelService: 'api', tracing: 'rw' },
+        },
+      }),
+    );
+    expect(result._tag).toBe('Success');
+    if (result._tag === 'Success') {
+      expect(traceSources(result.success.projects.app?.tracing)).toEqual(
+        tracing,
+      );
+    }
+  });
+
+  test('rejects a missing project and fields of another provider', async () => {
+    for (const source of [
+      { provider: 'railway' },
+      { provider: 'railway', project: '' },
+      { provider: 'railway', project: 'p', url: 'https://j.example.com' },
+      { provider: 'railway', project: 'p', headers: { 'X-Key': 'v' } },
+      { provider: 'jaeger', url: 'https://j.example.com', project: 'p' },
+    ]) {
+      const result = await decode(project({ tracing: source }));
+      expect(result._tag).toBe('Failure');
+    }
   });
 });
 

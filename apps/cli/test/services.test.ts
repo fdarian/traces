@@ -8,6 +8,7 @@ import { Effect, Layer, Option } from 'effect';
 import { keychainStatus } from '#/commands/services.ts';
 import {
   groupProviders,
+  type HeaderStatus,
   type ProviderEntry,
   renderServices as renderServicesFor,
   type ServiceEntry,
@@ -499,7 +500,7 @@ const keychainAuth = {
 
 const jaeger = (
   check: TracingCheck,
-  headers: TracingStatus['headers'] = [],
+  headers: ReadonlyArray<HeaderStatus> = [],
   name = 'default',
 ): TracingStatus => ({
   name,
@@ -593,7 +594,7 @@ describe('servicesWarnings', () => {
   const input = {
     secretsFile: '/home/me/.config/traces/secrets.json',
     fileStatus: Option.none<{ path: string; mode: number }>(),
-    headers: [] as ReadonlyArray<TracingStatus['headers'][number]>,
+    headers: [] as ReadonlyArray<HeaderStatus>,
     providers: [] as ReadonlyArray<ProviderEntry>,
   };
 

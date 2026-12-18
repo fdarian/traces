@@ -44,7 +44,7 @@ Lookup order:
 
 - `tracing` (optional, any service entry) names the trace source the service reads. Required once the project declares more than one source; leave it out otherwise.
 
-Tracing is configured per project: one source as a single object, or several as a map of named sources, with each service naming its own. See [tracing](tracing.md) for the shapes, the three config errors (unknown source, `tracing` on a service when the project has none, missing `tracing` when the project has several; an empty map is rejected too) and what each command shows.
+Tracing is configured per project: one source as a single object (`{provider: jaeger, url}` or `{provider: railway, project, environment?}`), or several as a map of named sources, with each service naming its own. A Railway source reuses `railway.auth`. See [tracing](tracing.md) for the shapes, the three config errors (unknown source, `tracing` on a service when the project has none, missing `tracing` when the project has several; an empty map is rejected too) and what each command shows.
 
 ## Repo traces.json
 

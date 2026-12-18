@@ -226,7 +226,11 @@ export const validateRepoConfig = (candidate: unknown) =>
 
 export const keychainSecrets = (tracing: TracingConfig | undefined) =>
   Object.values(traceSources(tracing)).flatMap((source) =>
-    Object.values(source.headers ?? {}).flatMap((value) =>
-      typeof value === 'object' && 'keychain' in value ? [value.keychain] : [],
-    ),
+    source.provider === 'jaeger'
+      ? Object.values(source.headers ?? {}).flatMap((value) =>
+          typeof value === 'object' && 'keychain' in value
+            ? [value.keychain]
+            : [],
+        )
+      : [],
   );

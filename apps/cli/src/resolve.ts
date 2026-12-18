@@ -4,9 +4,11 @@ import {
   makeRailwayCliClient,
   makeRailwayHttpClient,
   makeRailwaySource,
+  makeRailwayTraceBackend,
   makeVercelSource,
   ProviderAuthError,
   railwayProjectLayout,
+  resolveRailwayEnvironmentId,
   type ServiceTarget,
 } from '@traces/core';
 import { Config, Console, Effect, Option, Redacted } from 'effect';
@@ -18,6 +20,7 @@ import {
   otelServiceName,
   type ProjectSettings,
   type RailwayServiceConfig,
+  railwayEnvironmentFor,
   railwayEnvironmentOf,
   readConfig,
   resolveDefaultConfigPath,
@@ -348,9 +351,7 @@ export const buildTarget = (
       service: name,
       project: config.project,
       serviceName: config.service,
-      environment: Option.isSome(envFlag)
-        ? envFlag.value
-        : railwayEnvironmentOf(config),
+      environment: railwayEnvironmentFor(config, envFlag),
     });
   }
   const environment = Option.isSome(envFlag) ? envFlag.value : 'production';
@@ -518,10 +519,11 @@ const serviceTraceSource = (resolved: ResolvedProject, config: ServiceConfig) =>
     return { name, provider: source.provider } satisfies TraceSourceRef;
   });
 
-/** Builds the backend of one named source, switching on its provider like `buildSource` does for logs. */
+/** Builds the backend of one named source, switching on its provider like `buildSource` does for logs. `envFlag` picks a Railway source's environment, as it does for Railway services. */
 export const buildTraceBackend = (
   resolved: ResolvedProject,
   sourceName: string,
+  envFlag: Option.Option<string>,
 ) =>
   Effect.gen(function* () {
     const source = yield* traceSourceConfig(resolved, sourceName);
@@ -529,6 +531,15 @@ export const buildTraceBackend = (
       case 'jaeger': {
         const headers = yield* resolveHeaders(source.headers);
         return yield* makeJaegerBackend({ url: source.url, headers });
+      }
+      case 'railway': {
+        const client = yield* resolveRailwayClient(resolved);
+        const environmentId = yield* resolveRailwayEnvironmentId(
+          client,
+          source.project,
+          railwayEnvironmentFor(source, envFlag),
+        );
+        return makeRailwayTraceBackend(client, environmentId);
       }
     }
   });
@@ -544,7 +555,7 @@ export const resolveTraceService = (
     const resolved = yield* resolveProject(flags);
     const selected = yield* selectService(resolved, service);
     const source = yield* serviceTraceSource(resolved, selected.config);
-    const backend = yield* buildTraceBackend(resolved, source.name);
+    const backend = yield* buildTraceBackend(resolved, source.name, flags.env);
     return {
       resolved,
       name: selected.name,
@@ -633,7 +644,7 @@ export const resolveErrorScope = (
         const known = backends.get(sourceName);
         if (known !== undefined) return known;
         const cached = yield* Effect.cached(
-          buildTraceBackend(resolved, sourceName),
+          buildTraceBackend(resolved, sourceName, flags.env),
         );
         backends.set(sourceName, cached);
         return cached;

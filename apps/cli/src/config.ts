@@ -83,10 +83,19 @@ const JaegerSource = Schema.Struct({
   headers: Schema.optional(Schema.Record(HeaderName, HeaderValue)),
 });
 
+/** Reads Railway's own span store; auth is the project's `railway.auth`, and `environment` (name or id) defaults like a Railway service's. */
+const RailwayTraceSource = Schema.Struct({
+  provider: Schema.Literal('railway'),
+  project: NonEmpty,
+  environment: Schema.optional(NonEmpty),
+});
+
+const TraceSource = Schema.Union([JaegerSource, RailwayTraceSource]);
+
 /** A single source (`provider` is a string) or a map of named sources. */
 const TracingConfig = Schema.Union([
-  JaegerSource,
-  Schema.Record(Identifier, JaegerSource).check(
+  TraceSource,
+  Schema.Record(Identifier, TraceSource).check(
     Schema.makeFilter((sources) => Object.keys(sources).length > 0, {
       message: 'tracing needs at least one source',
     }),
@@ -180,7 +189,9 @@ export type ProjectConfig = typeof ProjectConfig.Type;
 export type ProjectSettings = typeof ProjectSettings.Type;
 export type RepoConfig = typeof RepoConfigSchema.Type;
 export type ServiceConfig = typeof ServiceConfig.Type;
-export type TraceSourceConfig = typeof JaegerSource.Type;
+export type TraceSourceConfig = typeof TraceSource.Type;
+export type JaegerSourceConfig = typeof JaegerSource.Type;
+export type RailwayTraceSourceConfig = typeof RailwayTraceSource.Type;
 export type TracingConfig = typeof TracingConfig.Type;
 export type HeaderValue = typeof HeaderValue.Type;
 export type SecretRef = typeof SecretRef.Type;
@@ -196,8 +207,16 @@ export type RailwayServiceConfig = Extract<
 >;
 
 /** Railway's own default, used when the config entry names no environment. */
-export const railwayEnvironmentOf = (config: RailwayServiceConfig): string =>
-  config.environment ?? 'production';
+export const railwayEnvironmentOf = (config: {
+  readonly environment?: string | undefined;
+}): string => config.environment ?? 'production';
+
+/** The global `--env` flag wins over the config entry's environment. */
+export const railwayEnvironmentFor = (
+  config: { readonly environment?: string | undefined },
+  envFlag: Option.Option<string>,
+): string =>
+  Option.isSome(envFlag) ? envFlag.value : railwayEnvironmentOf(config);
 
 export const hasLogProvider = (
   config: ServiceConfig,

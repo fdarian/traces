@@ -51,6 +51,6 @@ Global flags (not on `init` or `secret`; `skills` takes only `--json`): `--proje
 Load one with `traces skills get core --file references/<name>.md`, or all of them after this page with `traces skills get core --full`.
 
 - `config`: the config file, project matching, services, and how provider credentials and tracing headers are set up
-- `tracing`: Jaeger trace sources: one or several per project, binding a service to its source, what `spans`/`errors` (one source) and `trace` (stitched) show, `tracing.url`, service names, attribute search, error detection from spans
+- `tracing`: Jaeger and Railway trace sources: one or several per project, binding a service to its source, what `spans`/`errors` (one source) and `trace` (stitched) show, `tracing.url`, service names, attribute search, error detection from spans
 - `output`: stdout text vs `--json`, stderr, exit codes, pagination, limits and provider retention
 - `commands`: per-command output fields and notes for every command

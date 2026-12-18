@@ -426,14 +426,16 @@ export const renderError = (error: unknown): RenderedError => {
   if (error instanceof TraceBackendUnauthorized) {
     return {
       message: `tracing backend rejected the credentials (HTTP ${error.status})`,
-      hint: 'check the secret behind the tracing headers: `traces services` shows each one; reset with `traces secret set <name>`',
+      hint:
+        error.hint ??
+        'check the secret behind the tracing headers: `traces services` shows each one; reset with `traces secret set <name>`',
       code: EXIT_CODES.auth,
     };
   }
   if (error instanceof TraceBackendUnreachable) {
     return {
       message: `tracing backend unreachable: ${causeMessage(error.cause)}`,
-      hint: 'check the trace source url in the config and the network; `traces services` shows the URL',
+      hint: 'check the trace source (its url, or its Railway project) in the config and the network; `traces services` shows each source',
       code: EXIT_CODES.runtime,
     };
   }
@@ -445,14 +447,14 @@ export const renderError = (error: unknown): RenderedError => {
     const body = singleLine(error.body);
     return {
       message: `tracing backend returned an unexpected response (${received}): ${causeMessage(error.cause)}; body: ${body === '' ? '(empty)' : `"${body}"`}`,
-      hint: badResponseHint(error),
+      hint: error.hint ?? badResponseHint(error),
       code: EXIT_CODES.runtime,
     };
   }
   if (error instanceof TraceNotFound) {
     return {
       message: `trace ${error.traceId} not found`,
-      hint: 'a trace backend keeps traces only as long as its storage backend does (in-memory Jaeger drops them on restart), so an old trace may have expired. Check it is the full traceId and that the trace source url points at the backend that received it',
+      hint: 'a trace backend keeps traces only as long as its storage backend does (in-memory Jaeger drops them on restart), so an old trace may have expired. Check it is the full traceId and that the trace source points at the backend that received it',
       code: EXIT_CODES.runtime,
     };
   }

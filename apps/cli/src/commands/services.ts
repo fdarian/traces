@@ -18,12 +18,14 @@ import {
   servicesWarnings,
   type TracingCheck,
   type TracingStatus,
+  tracingHeaders,
 } from '#/commands/services-view.ts';
 import {
   type HeaderValue,
   hasLogProvider,
   type LogServiceConfig,
   otelServiceName,
+  railwayEnvironmentFor,
   type TraceSourceConfig,
   traceSourceName,
   traceSources,
@@ -114,8 +116,12 @@ const headerStatus = (name: string, value: HeaderValue) => {
 const CHECK_TIMEOUT_SECONDS = 5;
 
 /** One `listServices` call per trace source; every failure becomes that source's status rather than aborting the command. */
-const checkTracing = (resolved: ResolvedProject, sourceName: string) =>
-  buildTraceBackend(resolved, sourceName).pipe(
+const checkTracing = (
+  resolved: ResolvedProject,
+  sourceName: string,
+  envFlag: Option.Option<string>,
+) =>
+  buildTraceBackend(resolved, sourceName, envFlag).pipe(
     Effect.flatMap((backend) =>
       backend.listServices.pipe(
         Effect.timeout(`${CHECK_TIMEOUT_SECONDS} seconds`),
@@ -140,24 +146,40 @@ const tracingStatus = (
   resolved: ResolvedProject,
   sourceName: string,
   tracing: TraceSourceConfig,
-) =>
-  Effect.all({
+  envFlag: Option.Option<string>,
+) => {
+  const check = checkTracing(resolved, sourceName, envFlag);
+  if (tracing.provider === 'railway') {
+    return check.pipe(
+      Effect.map(
+        (result): TracingStatus => ({
+          name: sourceName,
+          provider: 'railway',
+          project: tracing.project,
+          environment: railwayEnvironmentFor(tracing, envFlag),
+          check: result,
+        }),
+      ),
+    );
+  }
+  return Effect.all({
     headers: Effect.forEach(
       Object.entries(tracing.headers ?? {}),
       ([name, value]) => headerStatus(name, value),
     ),
-    check: checkTracing(resolved, sourceName),
+    check,
   }).pipe(
     Effect.map(
       (status): TracingStatus => ({
         name: sourceName,
-        provider: tracing.provider,
+        provider: 'jaeger',
         url: tracing.url,
         headers: status.headers,
         check: status.check,
       }),
     ),
   );
+};
 
 export const servicesOptions = { ...globalOptions };
 
@@ -170,7 +192,7 @@ export const servicesCommand = Command.make(
       const mode = outputMode(args.json);
       const tracing = yield* Effect.forEach(
         Object.entries(traceSources(resolved.project.tracing)),
-        ([name, config]) => tracingStatus(resolved, name, config),
+        ([name, config]) => tracingStatus(resolved, name, config, args.env),
         { concurrency: 'unbounded' },
       );
       const reportedBy = new Map(
@@ -230,7 +252,7 @@ export const servicesCommand = Command.make(
         warnings: servicesWarnings({
           secretsFile: secrets.filePath,
           fileStatus: yield* secrets.fileStatus,
-          headers: tracing.flatMap((source) => source.headers),
+          headers: tracing.flatMap(tracingHeaders),
           providers,
         }),
       };

@@ -47,14 +47,33 @@ export type TracingCheck =
   | { readonly status: 'unauthorized' }
   | { readonly status: 'error'; readonly detail: string };
 
-/** One trace source and what the check found. */
-export interface TracingStatus {
-  readonly name: string;
-  readonly provider: TraceSourceConfig['provider'];
-  readonly url: string;
-  readonly headers: ReadonlyArray<HeaderStatus>;
-  readonly check: TracingCheck;
-}
+/** One trace source and what the check found; each provider adds its own fields to the `--json` entry. */
+export type TracingStatus =
+  | {
+      readonly name: string;
+      readonly provider: 'jaeger';
+      readonly url: string;
+      readonly headers: ReadonlyArray<HeaderStatus>;
+      readonly check: TracingCheck;
+    }
+  | {
+      readonly name: string;
+      readonly provider: 'railway';
+      readonly project: string;
+      /** The environment the check ran against: `--env`, else the config's, else Railway's default. */
+      readonly environment: string;
+      readonly check: TracingCheck;
+    };
+
+export const tracingHeaders = (
+  tracing: TracingStatus,
+): ReadonlyArray<HeaderStatus> =>
+  tracing.provider === 'jaeger' ? tracing.headers : [];
+
+const tracingScope = (tracing: TracingStatus): string =>
+  tracing.provider === 'jaeger'
+    ? tracing.url
+    : `${tracing.project} (${tracing.environment})`;
 
 export interface ServiceEntry {
   readonly service: string;
@@ -453,10 +472,10 @@ const traceSourceLine = (
   view: ServicesView,
   style: Style,
 ) => {
-  const headers = tracing.headers.map((header) =>
+  const headers = tracingHeaders(tracing).map((header) =>
     describeHeader(header, style),
   );
-  const blocked = tracing.headers.some(
+  const blocked = tracingHeaders(tracing).some(
     (header) => header.source !== 'literal' && header.status !== 'present',
   );
   // A missing or unreadable secret is why the check errored; the header part already says so.
@@ -497,7 +516,9 @@ const traceSourceLine = (
     }
   }
   const scope =
-    view.tracing.length > 1 ? `${tracing.name}: ${tracing.url}` : tracing.url;
+    view.tracing.length > 1
+      ? `${tracing.name}: ${tracingScope(tracing)}`
+      : tracingScope(tracing);
   return {
     cells: [cell(tracing.provider), cell(scope), status],
     extra,
