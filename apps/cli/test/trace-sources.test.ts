@@ -484,31 +484,106 @@ describe('trace stitches every trace source', () => {
     expect(result.stderr).not.toContain('error:');
   });
 
-  test('every source missing exits 1; no spans and a source down exits with that failure', async () => {
+  test('every source missing exits 1 and still says what each source answered', async () => {
     const a = await startTraceHolder(undefined);
     const b = await startTraceHolder(undefined);
-    const missing = await runTrace(
+    const result = await runTrace(
       stitchConfig({
         a: { provider: 'jaeger', url: a.url },
         b: { provider: 'jaeger', url: b.url },
       }),
     );
-    expect(missing.code).toBe(1);
-    expect(missing.rows).toEqual([]);
-    expect(missing.stderr).toContain('not found');
+    a.close();
+    b.close();
+    expect(result.code).toBe(1);
+    expect(result.rows).toEqual([]);
+    expect(result.stderr).toContain('a: not found\nb: not found\n');
+    expect(result.stderr).toContain('error: trace');
+  });
 
-    const down = await runTrace(
+  test('no spans and a source down exits with that failure, printed once after the per-source lines', async () => {
+    const a = await startTraceHolder(undefined);
+    const result = await runTrace(
       stitchConfig({
         a: { provider: 'jaeger', url: a.url },
         b: { provider: 'jaeger', url: await deadUrl() },
       }),
     );
     a.close();
-    b.close();
-    expect(down.code).toBe(1);
-    expect(down.rows).toEqual([]);
-    expect(down.stderr).toContain('error:');
-    expect(down.stderr).not.toContain('not found');
+    expect(result.code).toBe(1);
+    expect(result.rows).toEqual([]);
+    expect(result.stderr).toContain('a: not found\nb: unreachable\n');
+    expect(result.stderr.match(/^error:/gm)).toHaveLength(1);
+    expect(result.stderr).not.toContain('error: trace');
+  });
+
+  test('--source on a dead source alone prints its line and fails', async () => {
+    const main = await startTraceHolder(WEB_HALF);
+    const result = await runTrace(
+      stitchConfig({
+        main: { provider: 'jaeger', url: main.url },
+        dead: { provider: 'jaeger', url: await deadUrl() },
+      }),
+      ['--source', 'dead'],
+    );
+    main.close();
+    expect(result.code).toBe(1);
+    expect(result.rows).toEqual([]);
+    expect(result.stderr).toContain('dead: unreachable');
+    expect(result.stderr).not.toContain('main:');
+    expect(result.stderr.match(/^error:/gm)).toHaveLength(1);
+  });
+
+  test('two failed sources with no spans print the first as the failure and the other with its source name', async () => {
+    const result = await runTrace(
+      stitchConfig({
+        x: { provider: 'jaeger', url: await deadUrl() },
+        y: { provider: 'jaeger', url: await deadUrl() },
+      }),
+    );
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('x: unreachable\ny: unreachable\n');
+    expect(result.stderr).toContain('error: y:');
+    expect(result.stderr.match(/^error:/gm)).toHaveLength(2);
+  });
+
+  test('a source whose backend cannot be built is a failed outcome and the others still print', async () => {
+    const main = await startTraceHolder(WEB_HALF);
+    const result = await runTrace(
+      stitchConfig({
+        main: { provider: 'jaeger', url: main.url },
+        locked: {
+          provider: 'jaeger',
+          url: 'http://localhost:1',
+          headers: { Authorization: { env: 'TRACES_TEST_UNSET_TOKEN' } },
+        },
+      }),
+    );
+    main.close();
+    expect(result.code).toBe(0);
+    expect(tree(result.rows)).toEqual(['root@0:web', 'c1@0:web']);
+    expect(result.stderr).toContain('main: 2 spans\nlocked: unavailable\n');
+    expect(result.stderr).toContain('error: locked:');
+    expect(result.stderr).toContain('TRACES_TEST_UNSET_TOKEN');
+  });
+
+  test('a build failure with no spans anywhere fails with that error once', async () => {
+    const a = await startTraceHolder(undefined);
+    const result = await runTrace(
+      stitchConfig({
+        a: { provider: 'jaeger', url: a.url },
+        locked: {
+          provider: 'jaeger',
+          url: 'http://localhost:1',
+          headers: { Authorization: { env: 'TRACES_TEST_UNSET_TOKEN' } },
+        },
+      }),
+    );
+    a.close();
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain('a: not found\nlocked: unavailable\n');
+    expect(result.stderr.match(/^error:/gm)).toHaveLength(1);
+    expect(result.stderr).toContain('TRACES_TEST_UNSET_TOKEN');
   });
 
   test('a project with one source prints no per-source lines', async () => {
