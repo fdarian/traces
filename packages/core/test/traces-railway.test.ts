@@ -531,6 +531,20 @@ describe('railway errors', () => {
     expect((error as TraceBackendBadResponse).body).toBe('query is invalid');
   });
 
+  test('a rate-limited query says to wait, not to check the project', async () => {
+    const backend = backendFor(() => ({
+      fail: new ProviderRequestError({
+        provider: 'railway',
+        cause: new Error(
+          'railqlTrace: HTTP 200: Too many RailQL queries were requested. Please retry in 60 seconds.',
+        ),
+      }),
+    }));
+    const error = failure(await runExit(backend.listServices));
+    expect(error).toBeInstanceOf(TraceBackendBadResponse);
+    expect((error as TraceBackendBadResponse).hint).toContain('wait a minute');
+  });
+
   test('a reply that does not match the expected shape is a bad response', async () => {
     const backend = backendFor(() => ({
       data: { railqlQuery: { rows: 'no' } },
