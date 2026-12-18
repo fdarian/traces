@@ -385,11 +385,20 @@ const servicesSection = (
     ...(reportedBy.size === 0 ? [] : [headerCell('TRACES')]),
   ];
 
+  const sourceCell = (record: ServiceEntry): Cell => {
+    if (record.traceSource === undefined) {
+      throw new Error(
+        `service "${record.service}" has no trace source but the project declares several`,
+      );
+    }
+    return cell(record.traceSource);
+  };
+
   const rows = view.services.map((record) => {
     const row = [
       cell(record.service),
       target(record),
-      ...(showSource ? [cell(record.traceSource ?? '')] : []),
+      ...(showSource ? [sourceCell(record)] : []),
     ];
     const tracesCell = traces(record);
     return tracesCell === undefined ? row : [...row, tracesCell];

@@ -849,6 +849,13 @@ describe('renderServices', () => {
       traceSource,
     });
 
+    test('a service with no trace source is a defect, not an empty SOURCE cell', () => {
+      const view = viewOf([], sources);
+      expect(() =>
+        renderServices({ ...view, services: [railwayRecord('engine')] }, plain),
+      ).toThrow('service "engine" has no trace source');
+    });
+
     test('each service is checked against its own source, not the other', () => {
       const output = renderServices(
         viewOf(
