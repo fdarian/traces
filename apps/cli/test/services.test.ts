@@ -178,11 +178,11 @@ describe('traces services tracing check', () => {
         check: { status: 'reachable', services: ['acme-web', 'jaeger'] },
       },
     ]);
-    expect(web?.otelInJaeger).toBe(true);
-    expect(worker?.otelInJaeger).toBe(false);
+    expect(web?.otelInSource).toBe(true);
+    expect(worker?.otelInSource).toBe(false);
   });
 
-  test('a rejected credential reports unauthorized, exits 0 and omits otelInJaeger', async () => {
+  test('a rejected credential reports unauthorized, exits 0 and omits otelInSource', async () => {
     answer = (response) => response.writeHead(401).end('no');
     const result = await run(configFor(tracing()), ['--json']);
     answer = (response) =>
@@ -193,7 +193,7 @@ describe('traces services tracing check', () => {
     const doc = document(result.stdout);
     expect(doc.tracing).toMatchObject([{ check: { status: 'unauthorized' } }]);
     for (const entry of doc.services) {
-      expect(entry).not.toHaveProperty('otelInJaeger');
+      expect(entry).not.toHaveProperty('otelInSource');
     }
   });
 
@@ -250,7 +250,7 @@ describe('traces services tracing check', () => {
       }),
     ]);
     for (const entry of doc.services) {
-      expect(entry).not.toHaveProperty('otelInJaeger');
+      expect(entry).not.toHaveProperty('otelInSource');
       expect(entry).not.toHaveProperty('traceSource');
     }
   });
@@ -328,10 +328,10 @@ describe('traces services with two trace sources', () => {
       { name: 'eu', provider: 'jaeger', url: down, check: { status: 'error' } },
     ]);
     const [web, worker, job] = doc.services;
-    expect(web).toMatchObject({ traceSource: 'main', otelInJaeger: true });
-    expect(worker).toMatchObject({ traceSource: 'main', otelInJaeger: false });
+    expect(web).toMatchObject({ traceSource: 'main', otelInSource: true });
+    expect(worker).toMatchObject({ traceSource: 'main', otelInSource: false });
     expect(job).toMatchObject({ traceSource: 'eu' });
-    expect(job).not.toHaveProperty('otelInJaeger');
+    expect(job).not.toHaveProperty('otelInSource');
   });
 });
 

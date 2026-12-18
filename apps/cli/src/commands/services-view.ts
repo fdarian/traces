@@ -66,7 +66,7 @@ export interface ServiceEntry {
   /** The trace source this service reads from; set only when the project has tracing. */
   readonly traceSource?: string;
   /** Set only when the check reached the service's trace source: whether it reports `otelService`. */
-  readonly otelInJaeger?: boolean;
+  readonly otelInSource?: boolean;
 }
 
 /** One credential check: a Railway project, or a Vercel team or project. */

@@ -201,7 +201,7 @@ export const servicesCommand = Command.make(
             ? {}
             : { otelService: otelServiceName(service, ref) }),
           ...(sourceName === undefined ? {} : { traceSource: sourceName }),
-          ...(found === undefined ? {} : { otelInJaeger: found }),
+          ...(found === undefined ? {} : { otelInSource: found }),
         };
         services.push(entry);
         if (!hasLogProvider(ref)) continue;
