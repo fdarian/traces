@@ -10,8 +10,8 @@ import type { RailwayAuth, SecretRef } from '#/config.ts';
 import { EnvVarMissing } from '#/errors.ts';
 import {
   missingRailwayAuth,
+  type RailwayClientEffect,
   type ResolvedProject,
-  resolveRailwayClient,
 } from '#/resolve.ts';
 import { SecretMissing, Secrets } from '#/secrets.ts';
 import { findVercelToken } from '#/vercel-token.ts';
@@ -41,6 +41,7 @@ const describeAuth = (auth: RailwayAuth) => {
 export const railwayAuthStatus = (
   resolved: ResolvedProject,
   railwayProjectId: string,
+  railwayClient: RailwayClientEffect,
 ) =>
   Effect.gen(function* () {
     const auth = resolved.project.railway?.auth;
@@ -50,7 +51,7 @@ export const railwayAuthStatus = (
         detail: missingRailwayAuth(resolved).hint,
       } as const satisfies AuthStatus;
     }
-    const client = yield* resolveRailwayClient(resolved).pipe(Effect.result);
+    const client = yield* railwayClient.pipe(Effect.result);
     if (client._tag === 'Failure') {
       const error = client.failure;
       if (error instanceof SecretMissing) {

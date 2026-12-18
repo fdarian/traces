@@ -39,8 +39,10 @@ import {
 import {
   buildTraceBackend,
   globalOptions,
+  type RailwayClientEffect,
   type ResolvedProject,
   resolveProject,
+  shareRailwayClient,
 } from '#/resolve.ts';
 import { keychainCantPrompt, Secrets } from '#/secrets.ts';
 import { stdoutStyle } from '#/style.ts';
@@ -120,8 +122,9 @@ const checkTracing = (
   resolved: ResolvedProject,
   sourceName: string,
   envFlag: Option.Option<string>,
+  railwayClient: RailwayClientEffect,
 ) =>
-  buildTraceBackend(resolved, sourceName, envFlag).pipe(
+  buildTraceBackend(resolved, sourceName, envFlag, railwayClient).pipe(
     Effect.flatMap((backend) => backend.listServices),
     // Building a Railway backend makes a network call, so it shares the timeout.
     Effect.timeout(`${CHECK_TIMEOUT_SECONDS} seconds`),
@@ -145,8 +148,9 @@ const tracingStatus = (
   sourceName: string,
   tracing: TraceSourceConfig,
   envFlag: Option.Option<string>,
+  railwayClient: RailwayClientEffect,
 ) => {
-  const check = checkTracing(resolved, sourceName, envFlag);
+  const check = checkTracing(resolved, sourceName, envFlag, railwayClient);
   if (tracing.provider === 'railway') {
     return check.pipe(
       Effect.map(
@@ -189,10 +193,12 @@ export const servicesCommand = Command.make(
       const resolved = yield* resolveProject(args);
       const mode = outputMode(args.json);
       const declaredSources = traceSources(resolved.project.tracing);
+      const railwayClient = yield* shareRailwayClient(resolved);
+      // Built one after another: building may read the keychain.
       const tracing = yield* Effect.forEach(
         Object.entries(declaredSources),
-        ([name, config]) => tracingStatus(resolved, name, config, args.env),
-        { concurrency: 'unbounded' },
+        ([name, config]) =>
+          tracingStatus(resolved, name, config, args.env, railwayClient),
       );
       const reportedBy = new Map(
         tracing.flatMap((source) =>
@@ -236,7 +242,7 @@ export const servicesCommand = Command.make(
         let auth = authCache.get(authKey);
         if (auth === undefined) {
           auth = yield* ref.provider === 'railway'
-            ? railwayAuthStatus(resolved, ref.project)
+            ? railwayAuthStatus(resolved, ref.project, railwayClient)
             : vercelAuthStatus;
           authCache.set(authKey, auth);
         }

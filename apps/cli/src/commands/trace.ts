@@ -17,6 +17,7 @@ import {
   noTracingConfig,
   type ResolvedProject,
   resolveProject,
+  shareRailwayClient,
   traceSourceConfig,
 } from '#/resolve.ts';
 
@@ -74,9 +75,10 @@ const stitchSources = (
   env: Option.Option<string>,
 ) =>
   Effect.gen(function* () {
+    const railwayClient = yield* shareRailwayClient(resolved);
     // Built one after another: building may read the keychain.
     const built = yield* Effect.forEach(selected, (name) =>
-      buildTraceBackend(resolved, name, env).pipe(
+      buildTraceBackend(resolved, name, env, railwayClient).pipe(
         Effect.map((backend) => ({ name, backend })),
         Effect.result,
         Effect.map((result) => ({ name, result })),

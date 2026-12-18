@@ -389,7 +389,11 @@ export const resolveRailwayClient = (resolved: ResolvedProject) =>
     );
   });
 
-type RailwayClientEffect = ReturnType<typeof resolveRailwayClient>;
+export type RailwayClientEffect = ReturnType<typeof resolveRailwayClient>;
+
+/** Resolves the client at most once per command, so the log side and every trace source read the Railway secret once between them. */
+export const shareRailwayClient = (resolved: ResolvedProject) =>
+  Effect.cached(resolveRailwayClient(resolved));
 
 /** `railwayClient` is passed in so one command run reads the secret once, however many Railway services it builds. */
 export const buildSource = (
@@ -418,7 +422,7 @@ export const resolveService = (
 ) =>
   Effect.gen(function* () {
     const resolved = yield* resolveProject(flags);
-    const railwayClient = yield* Effect.cached(resolveRailwayClient(resolved));
+    const railwayClient = yield* shareRailwayClient(resolved);
     const selected = yield* selectLogService(
       resolved,
       service,
@@ -524,6 +528,7 @@ export const buildTraceBackend = (
   resolved: ResolvedProject,
   sourceName: string,
   envFlag: Option.Option<string>,
+  railwayClient: RailwayClientEffect,
 ) =>
   Effect.gen(function* () {
     const source = yield* traceSourceConfig(resolved, sourceName);
@@ -533,7 +538,7 @@ export const buildTraceBackend = (
         return yield* makeJaegerBackend({ url: source.url, headers });
       }
       case 'railway': {
-        const client = yield* resolveRailwayClient(resolved);
+        const client = yield* railwayClient;
         const environmentId = yield* resolveRailwayEnvironmentId(
           client,
           source.project,
@@ -555,7 +560,12 @@ export const resolveTraceService = (
     const resolved = yield* resolveProject(flags);
     const selected = yield* selectService(resolved, service);
     const source = yield* serviceTraceSource(resolved, selected.config);
-    const backend = yield* buildTraceBackend(resolved, source.name, flags.env);
+    const backend = yield* buildTraceBackend(
+      resolved,
+      source.name,
+      flags.env,
+      yield* shareRailwayClient(resolved),
+    );
     return {
       resolved,
       name: selected.name,
@@ -614,7 +624,7 @@ export const resolveErrorScope = (
     const traceSide = wantTraces && resolved.project.tracing !== undefined;
 
     // Built once per run: the fallback lookup and every service's source share it, so the keychain is read once.
-    const railwayClient = yield* Effect.cached(resolveRailwayClient(resolved));
+    const railwayClient = yield* shareRailwayClient(resolved);
     const candidates: Array<{ name: string; config: ServiceConfig }> =
       Option.isSome(requested)
         ? [
@@ -648,7 +658,7 @@ export const resolveErrorScope = (
         const known = backends.get(sourceName);
         if (known !== undefined) return known;
         const cached = yield* Effect.cached(
-          buildTraceBackend(resolved, sourceName, flags.env),
+          buildTraceBackend(resolved, sourceName, flags.env, railwayClient),
         );
         backends.set(sourceName, cached);
         return cached;

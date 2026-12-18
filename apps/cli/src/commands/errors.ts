@@ -264,14 +264,28 @@ export const errorsCommand = Command.make('errors', errorsOptions, (args) =>
       ];
       const label = (sourceName: string) =>
         multipleSources ? `tracing (${sourceName})` : 'tracing';
-      const scanSource = (sourceName: string) =>
+      // Built one after another: building may read the keychain.
+      const builtBackends = yield* Effect.forEach(sourceNames, (sourceName) =>
+        Effect.gen(function* () {
+          const backend = scannable.find(
+            (service) => service.source.name === sourceName,
+          )?.backend;
+          if (backend === undefined) {
+            return yield* Effect.die(
+              new Error(`source "${sourceName}" has no service to scan`),
+            );
+          }
+          return [sourceName, yield* backend.pipe(Effect.result)] as const;
+        }),
+      );
+      const scanSource = (
+        sourceName: string,
+        backendResult: (typeof builtBackends)[number][1],
+      ) =>
         Effect.gen(function* () {
           const group = scannable.filter(
             (service) => service.source.name === sourceName,
           );
-          const first = group[0];
-          if (first === undefined) return [];
-          const backendResult = yield* first.backend.pipe(Effect.result);
           if (backendResult._tag === 'Failure') {
             return [
               {
@@ -357,9 +371,11 @@ export const errorsCommand = Command.make('errors', errorsOptions, (args) =>
             { concurrency: SERVICE_CONCURRENCY },
           );
         });
-      const perSource = yield* Effect.forEach(sourceNames, scanSource, {
-        concurrency: 'unbounded',
-      });
+      const perSource = yield* Effect.forEach(
+        builtBackends,
+        ([sourceName, backendResult]) => scanSource(sourceName, backendResult),
+        { concurrency: 'unbounded' },
+      );
       return perSource.flat();
     });
 
