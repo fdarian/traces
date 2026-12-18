@@ -60,6 +60,56 @@ const findByIdOrName = (
 const describeNamed = (edges: ReadonlyArray<NamedEdge>): string =>
   edges.map((edge) => `${edge.node.name} (${edge.node.id})`).join(', ');
 
+const fetchProject = (client: RailwayClient, projectId: string) =>
+  Effect.gen(function* () {
+    const data = yield* client.query(
+      'project',
+      PROJECT_QUERY,
+      { id: projectId },
+      ProjectData,
+    );
+    const project = data.project;
+    if (project === null) {
+      return yield* new ProviderNotFound({
+        provider: PROVIDER,
+        what: `project ${projectId}`,
+        hint: 'check `project` in the config',
+      });
+    }
+    return project;
+  });
+
+type RailwayProject = Effect.Success<ReturnType<typeof fetchProject>>;
+
+const findEnvironment = (
+  project: RailwayProject,
+  projectId: string,
+  reference: string,
+) =>
+  Effect.gen(function* () {
+    const environment = findByIdOrName(project.environments.edges, reference);
+    if (environment === undefined) {
+      return yield* new ProviderNotFound({
+        provider: PROVIDER,
+        what: `environment "${reference}" in project ${projectId}`,
+        hint: `available environments: ${describeNamed(project.environments.edges)}`,
+      });
+    }
+    return environment.node.id;
+  });
+
+/** The environment id behind an id or name, the lookup Railway services use. */
+export const resolveRailwayEnvironmentId = (
+  client: RailwayClient,
+  projectId: string,
+  environment: string,
+) =>
+  fetchProject(client, projectId).pipe(
+    Effect.flatMap((project) =>
+      findEnvironment(project, projectId, environment),
+    ),
+  );
+
 export const makeRailwaySource = (
   target: RailwayTarget,
   client: RailwayClient,
@@ -69,20 +119,7 @@ export const makeRailwaySource = (
 
     const ids = yield* Effect.cached(
       Effect.gen(function* () {
-        const data = yield* query(
-          'project',
-          PROJECT_QUERY,
-          { id: target.project },
-          ProjectData,
-        );
-        const project = data.project;
-        if (project === null) {
-          return yield* new ProviderNotFound({
-            provider: PROVIDER,
-            what: `project ${target.project}`,
-            hint: 'check `project` in the config',
-          });
-        }
+        const project = yield* fetchProject(client, target.project);
         const service = findByIdOrName(
           project.services.edges,
           target.serviceName,
@@ -94,20 +131,14 @@ export const makeRailwaySource = (
             hint: `available services: ${describeNamed(project.services.edges)}`,
           });
         }
-        const environment = findByIdOrName(
-          project.environments.edges,
+        const environmentId = yield* findEnvironment(
+          project,
+          target.project,
           target.environment,
         );
-        if (environment === undefined) {
-          return yield* new ProviderNotFound({
-            provider: PROVIDER,
-            what: `environment "${target.environment}" in project ${target.project}`,
-            hint: `available environments: ${describeNamed(project.environments.edges)}`,
-          });
-        }
         return {
           serviceId: service.node.id,
-          environmentId: environment.node.id,
+          environmentId,
         };
       }),
     );

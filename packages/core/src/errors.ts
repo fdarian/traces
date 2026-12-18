@@ -15,6 +15,8 @@ export class TraceBackendBadResponse extends Schema.TaggedError<TraceBackendBadR
     contentType: Schema.optional(Schema.String),
     /** The first characters of the body, whitespace-collapsed (see `bodySnippet`). */
     body: Schema.String,
+    /** What to check for a backend whose failure has a known cause; the generic hint applies when unset. */
+    hint: Schema.optional(Schema.String),
   },
 ) {}
 

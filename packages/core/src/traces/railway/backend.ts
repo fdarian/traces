@@ -55,6 +55,9 @@ type BackendFailure =
   | TraceBackendBadResponse
   | TraceBackendUnauthorized;
 
+const HTTP_FAILURE_HINT =
+  "Railway's API refused the request; check the trace source's project and environment, and retry if the status is 5xx";
+
 const HTTP_FAILURE = /^[^:]+: HTTP (\d{3}): ([\s\S]*)$/;
 
 const toBackendError =
@@ -83,6 +86,7 @@ const toBackendError =
           cause: error.cause,
           status: Number(status),
           body: detail.replace(/\s+/g, ' ').trim().slice(0, 120),
+          hint: HTTP_FAILURE_HINT,
         });
       }
       case 'ProviderResponseInvalid':

@@ -98,6 +98,7 @@ export {
   type RailwayClient,
   railwayLinkedProject,
   railwayProjectLayout,
+  resolveRailwayEnvironmentId,
 } from './logs/railway/index.js';
 export type { LogSource } from './logs/source.js';
 export {
