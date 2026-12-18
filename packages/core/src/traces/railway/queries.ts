@@ -79,14 +79,14 @@ export const parseDurationMs = (text: string): number | undefined => {
 
 const formatMs = (ms: number): string => String(Number(ms.toFixed(6)));
 
-export interface SearchFilters {
+export type SearchFilters = {
   readonly service: string;
   readonly operation?: string;
   readonly minDurationMs?: number;
   readonly maxDurationMs?: number;
   readonly attributes?: Readonly<Record<string, string>>;
   readonly errorsOnly?: boolean;
-}
+};
 
 /** `traces{...}` over the trace's spans; the zero trace id is always excluded. */
 export const tracesQuery = (filters: SearchFilters): string => {

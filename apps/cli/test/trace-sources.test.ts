@@ -8,13 +8,13 @@ import { join } from 'node:path';
 const BASE_NANO = 1_791_800_000_000_000_000n;
 const INDEXES = [1, 2, 3];
 
-interface FakeJaeger {
+type FakeJaeger = {
   readonly tag: string;
   readonly url: string;
   /** otelService of every summary search that reached this server. */
   readonly searched: Array<string>;
   readonly close: () => void;
-}
+};
 
 const startAt = (index: number) => BASE_NANO + BigInt(index) * 1_000_000_000n;
 

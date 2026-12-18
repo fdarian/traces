@@ -13,10 +13,10 @@ export type StitchFailure =
   | TraceBackendBadResponse
   | TraceBackendUnauthorized;
 
-export interface StitchSource {
+export type StitchSource = {
   readonly name: string;
   readonly backend: TraceBackend;
-}
+};
 
 /**
  * What one source contributed; `spanCount` counts the spans it returned,
@@ -36,12 +36,12 @@ export type StitchOutcome<E = StitchFailure> =
       readonly error: E;
     };
 
-export interface StitchedTrace<E = StitchFailure> {
+export type StitchedTrace<E = StitchFailure> = {
   /** None when no source returned spans. */
   readonly trace: Option.Option<Trace>;
   /** One per source, in the order the sources were given. */
   readonly outcomes: ReadonlyArray<StitchOutcome<E>>;
-}
+};
 
 /**
  * Asks every source for the trace and merges the spans, keeping the first copy

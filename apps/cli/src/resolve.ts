@@ -486,10 +486,10 @@ export const noTracingConfig = (resolved: ResolvedProject) =>
   });
 
 /** A trace source as commands name it: `provider` picks wording and the provider of a trace error group. */
-export interface TraceSourceRef {
+export type TraceSourceRef = {
   readonly name: string;
   readonly provider: TraceSourceConfig['provider'];
-}
+};
 
 export const traceSourceConfig = (
   resolved: ResolvedProject,

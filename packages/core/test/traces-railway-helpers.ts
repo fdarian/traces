@@ -8,13 +8,13 @@ import {
 export const ZERO_TRACE = '0'.repeat(32);
 export const ZERO_SPAN = '0'.repeat(16);
 
-export interface FakeCall {
+export type FakeCall = {
   readonly operation: string;
   readonly document: string;
   readonly variables: Readonly<Record<string, string | number | undefined>>;
   /** The RailQL string the call carried. */
   readonly query: string;
-}
+};
 
 export type FakeReply =
   | { readonly data: unknown }
@@ -47,7 +47,7 @@ export const fakeRailwayClient = (
   },
 });
 
-export interface FakeSpan {
+export type FakeSpan = {
   readonly spanId: string;
   readonly parentSpanId?: string;
   readonly service: { readonly id: string; readonly name: string } | null;
@@ -60,9 +60,9 @@ export interface FakeSpan {
   readonly spanAttributes?: Record<string, unknown>;
   readonly resourceAttributes?: Record<string, unknown>;
   readonly events?: ReadonlyArray<unknown>;
-}
+};
 
-export interface FakeTrace {
+export type FakeTrace = {
   readonly traceId: string;
   readonly rootServiceId: string | null;
   readonly rootName: string | null;
@@ -70,7 +70,7 @@ export interface FakeTrace {
   readonly duration: number;
   readonly errorCount: number;
   readonly spans: ReadonlyArray<FakeSpan>;
-}
+};
 
 const TRACE_COLUMNS = [
   'timestamp',
@@ -128,13 +128,13 @@ const columnsOf = (document: string): ReadonlyArray<string> => {
   return match?.[1] === undefined ? [] : JSON.parse(match[1]);
 };
 
-interface RowsPage {
+type RowsPage = {
   readonly columns: ReadonlyArray<string>;
   readonly rows: ReadonlyArray<{
     readonly values: ReadonlyArray<unknown>;
     readonly display?: ReadonlyArray<string | null>;
   }>;
-}
+};
 
 /** Pages like RailQL: newest first, `older` rows from the cursor, and a cursor that points at the last row it returned (inclusive). */
 const paged = (page: RowsPage, call: FakeCall, pageCap: number): FakeReply => {
@@ -155,11 +155,11 @@ const paged = (page: RowsPage, call: FakeCall, pageCap: number): FakeReply => {
   };
 };
 
-export interface FakeRailwayOptions {
+export type FakeRailwayOptions = {
   readonly traces: ReadonlyArray<FakeTrace>;
   /** Most rows one reply holds, to force paging. */
   readonly pageCap?: number;
-}
+};
 
 /** Answers the RailQL queries the adapter sends from an in-memory trace store; the filters inside `traces{}` are not interpreted. */
 export const railqlFromStore =

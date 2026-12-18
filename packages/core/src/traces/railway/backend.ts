@@ -145,7 +145,7 @@ const badRequest = (message: string): TraceBackendBadResponse =>
     body: message,
   });
 
-interface RowsRequest<A> {
+type RowsRequest<A> = {
   readonly operation: string;
   readonly query: string;
   readonly start: string;
@@ -157,7 +157,7 @@ interface RowsRequest<A> {
   readonly schema: Schema.Decoder<A>;
   /** Identifies a row: the page cursor is inclusive, so a row can come twice. */
   readonly key: (row: A) => string;
-}
+};
 
 const cellsOf = (
   result: RowsData['railqlQuery'],
