@@ -31,8 +31,10 @@ import {
   windowSpansDays,
 } from '#/output.ts';
 import {
+  buildTraceBackend,
   globalOptions,
   resolveTraceService,
+  shareRailwayClient,
   type TraceSourceRef,
 } from '#/resolve.ts';
 import { parseDuration, parseInstant, requireWindow } from '#/time.ts';
@@ -170,14 +172,21 @@ export const spansCommand = Command.make('spans', spansOptions, (args) =>
       : undefined;
     yield* requireWindow(since, until, now);
 
-    const service = yield* resolveTraceService(args, args.service);
+    const target = yield* resolveTraceService(args, args.service);
+    // Before the backend is built: building reads header secrets and, for Railway, calls the API.
     const attributes = yield* parseAttributes(
       args.attr,
-      service.source.provider,
+      target.source.provider,
+    );
+    const backend = yield* buildTraceBackend(
+      target.resolved,
+      target.source.name,
+      args.env,
+      yield* shareRailwayClient(target.resolved),
     );
     const windowEnd = (until ?? now).toISOString();
     const query = {
-      service: service.otelService,
+      service: target.otelService,
       operation: Option.getOrUndefined(args.op),
       startTimeMin: since.toISOString(),
       startTimeMax: windowEnd,
@@ -191,7 +200,7 @@ export const spansCommand = Command.make('spans', spansOptions, (args) =>
     const matchesAttributes = Object.keys(attributes).length > 0;
     const fetchPage = matchesAttributes
       ? attributePage({
-          backend: service.backend,
+          backend,
           query,
           attributes,
           windowEnd,
@@ -202,7 +211,7 @@ export const spansCommand = Command.make('spans', spansOptions, (args) =>
           readonly size: number;
           readonly serverFiltered: boolean;
         }) =>
-          service.backend
+          backend
             .searchTraces({
               ...query,
               startTimeMax: request.resume?.before ?? windowEnd,
@@ -224,7 +233,7 @@ export const spansCommand = Command.make('spans', spansOptions, (args) =>
       pageSize: TRACE_SCAN_PAGE,
       resume: resumed?.resume,
       mode: resumed?.mode,
-      errorFilter: service.backend.errorFilter,
+      errorFilter: backend.errorFilter,
       fetchPage,
     };
     const fromScan = (scan: ErrorTraceScan) => ({
@@ -270,7 +279,7 @@ export const spansCommand = Command.make('spans', spansOptions, (args) =>
           : `in the scanned range (${result.next.before} to ${resumed?.resume.before ?? windowEnd}); more below`;
       yield* emptyNotice(
         searched,
-        `for ${service.otelService} (${service.source.provider}) ${window}`,
+        `for ${target.otelService} (${target.source.provider}) ${window}`,
       );
     }
     if (result.capped) {
@@ -282,7 +291,7 @@ export const spansCommand = Command.make('spans', spansOptions, (args) =>
       yield* Console.error(
         `more: ${commandLine(
           'spans',
-          [service.name],
+          [target.name],
           [
             ['project', Option.getOrUndefined(args.project)],
             ['env', Option.getOrUndefined(args.env)],

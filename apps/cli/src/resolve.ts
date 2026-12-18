@@ -551,7 +551,7 @@ export const buildTraceBackend = (
 
 type TraceBackendEffect = ReturnType<typeof buildTraceBackend>;
 
-/** Like `resolveService` for trace commands: the service needs no log provider, only an otelService; its backend is its source's. */
+/** Like `resolveService` for trace commands, up to the source: nothing here reads a secret or calls a backend, so a command can validate its input before `buildTraceBackend`. The service needs no log provider, only an otelService. */
 export const resolveTraceService = (
   flags: GlobalFlags,
   service: Option.Option<string>,
@@ -560,12 +560,6 @@ export const resolveTraceService = (
     const resolved = yield* resolveProject(flags);
     const selected = yield* selectService(resolved, service);
     const source = yield* serviceTraceSource(resolved, selected.config);
-    const backend = yield* buildTraceBackend(
-      resolved,
-      source.name,
-      flags.env,
-      yield* shareRailwayClient(resolved),
-    );
     return {
       resolved,
       name: selected.name,
@@ -575,7 +569,6 @@ export const resolveTraceService = (
         source.provider,
       ),
       source,
-      backend,
     };
   });
 
