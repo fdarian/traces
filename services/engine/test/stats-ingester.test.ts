@@ -91,6 +91,7 @@ function runTick(options: {
   dbPath = `/tmp/traces-stats-ingester-${Date.now()}-${Math.random().toString(16).slice(2)}.db`;
   const calls: Array<SearchCall> = [];
   const backend: TraceBackendInterface = {
+    errorFilter: 'unreliable',
     listServices: Effect.succeed(options.services),
     listOperations: () => Effect.succeed([]),
     searchFullTraces: () => Effect.succeed([]),

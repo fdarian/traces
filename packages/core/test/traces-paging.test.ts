@@ -188,6 +188,7 @@ describe('scanErrorTraces', () => {
       resume?: PageResume;
       errorFilter?: 'honors' | 'empty' | 'ignores';
       mode?: ErrorScanMode;
+      backendErrorFilter?: 'exact' | 'unreliable';
     },
   ) => {
     const jaeger = fakeJaeger(store, options.errorFilter);
@@ -200,6 +201,7 @@ describe('scanErrorTraces', () => {
           pageSize: options.pageSize ?? 4,
           resume: options.resume,
           mode: options.mode,
+          errorFilter: options.backendErrorFilter ?? 'unreliable',
           fetchPage: jaeger.fetchPage,
         }),
       ),
@@ -274,6 +276,20 @@ describe('scanErrorTraces', () => {
     expect(
       run.jaeger.requests.map((request) => request.serverFiltered),
     ).toEqual([true, false, false, false]);
+  });
+
+  test('a backend with an exact error filter takes an empty filtered pass as final', async () => {
+    const run = scan(store, {
+      limit: 10,
+      errorFilter: 'empty',
+      backendErrorFilter: 'exact',
+    });
+    const result = await run.run;
+    expect(result.matches).toEqual([]);
+    expect(result.mode).toBe('filtered');
+    expect(
+      run.jaeger.requests.map((request) => request.serverFiltered),
+    ).toEqual([true]);
   });
 
   test('reports the mode that produced the cursor', async () => {

@@ -165,6 +165,7 @@ export const scanTraceErrors = (input: {
       limit: input.maxErrorTraces,
       scanCap: input.scanCap,
       pageSize: input.pageSize,
+      errorFilter: input.backend.errorFilter,
       fetchPage: (request: {
         readonly resume?: PageResume;
         readonly size: number;

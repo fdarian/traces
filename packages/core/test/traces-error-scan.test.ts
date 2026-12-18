@@ -175,6 +175,7 @@ const fakeBackend = (
     errorsOnly: boolean | undefined;
   }> = [];
   const backend: TraceBackendInterface = {
+    errorFilter: 'unreliable',
     listServices: Effect.succeed([]),
     listOperations: () => Effect.succeed([]),
     searchFullTraces: () => Effect.succeed([]),

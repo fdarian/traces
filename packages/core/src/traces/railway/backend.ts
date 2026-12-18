@@ -546,6 +546,7 @@ export const makeRailwayTraceBackend = (
     });
 
   return {
+    errorFilter: 'exact',
     listServices: fetchSeriesLabels('railqlServices', SERVICES_QUERY).pipe(
       Effect.mapError(toBackendError(environmentId)),
     ),

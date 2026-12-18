@@ -22,6 +22,12 @@ export interface TraceQuery {
 }
 
 export interface TraceBackend {
+  /**
+   * Whether `errorsOnly` is applied exactly. `unreliable` for Jaeger, whose
+   * memory backend answers an error filter with nothing
+   * (jaegertracing/jaeger#8553); `exact` when an empty filtered answer is final.
+   */
+  readonly errorFilter: 'exact' | 'unreliable';
   readonly listServices: Effect.Effect<
     ReadonlyArray<string>,
     | TraceBackendUnreachable

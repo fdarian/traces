@@ -224,6 +224,7 @@ export const spansCommand = Command.make('spans', spansOptions, (args) =>
       pageSize: TRACE_SCAN_PAGE,
       resume: resumed?.resume,
       mode: resumed?.mode,
+      errorFilter: service.backend.errorFilter,
       fetchPage,
     };
     const fromScan = (scan: ErrorTraceScan) => ({

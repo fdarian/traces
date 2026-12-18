@@ -598,6 +598,7 @@ function makeBackend(
   };
 
   return {
+    errorFilter: 'unreliable',
     listServices,
     listOperations,
     searchTraces,

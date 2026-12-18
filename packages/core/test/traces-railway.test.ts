@@ -4,6 +4,7 @@ import {
   makeRailwayTraceBackend,
   ProviderAuthError,
   ProviderRequestError,
+  scanTraceErrors,
   TraceBackendBadResponse,
   TraceBackendUnauthorized,
   TraceBackendUnreachable,
@@ -79,6 +80,30 @@ const failure = <A, E>(exit: Exit.Exit<A, E>): unknown => {
   if (!Exit.isFailure(exit)) throw new Error('expected a failure');
   return Option.getOrThrow(Exit.findErrorOption(exit));
 };
+
+describe('railway error scan', () => {
+  test('an error scan with no errors issues no unfiltered search', async () => {
+    const calls: Array<FakeCall> = [];
+    const scan = await run(
+      scanTraceErrors({
+        backend: storeBackend([], undefined, calls),
+        service: 'acme-web',
+        otelService: 'acme-web',
+        since: new Date('2026-12-18T00:00:00.000Z'),
+        until: new Date('2026-12-18T12:00:00.000Z'),
+        maxErrorTraces: 10,
+        scanCap: 1000,
+        pageSize: 50,
+      }),
+    );
+    expect(scan.errorTraces).toBe(0);
+    const searches = calls.filter((call) => call.query.startsWith('traces{'));
+    expect(searches.length).toBeGreaterThan(0);
+    for (const search of searches) {
+      expect(search.query).toContain('status=error');
+    }
+  });
+});
 
 describe('railway trace search queries', () => {
   test('a bare search filters the service and excludes the zero trace id', async () => {

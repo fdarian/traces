@@ -14,6 +14,7 @@ import type { EngineContext } from '#/rpc/implementer';
 import { router } from '#/rpc/router';
 
 const stubBackend: TraceBackendInterface = {
+  errorFilter: 'unreliable',
   listServices: Effect.succeed(['checkout', 'payments']),
   listOperations: () => Effect.succeed([]),
   searchFullTraces: () => Effect.succeed([]),

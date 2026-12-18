@@ -34,6 +34,7 @@ const backendOf = (
 ): TraceBackendInterface => {
   const unused = () => Effect.die('not used by stitch');
   return {
+    errorFilter: 'unreliable',
     listServices: unused(),
     listOperations: unused,
     searchTraces: unused,

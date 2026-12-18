@@ -45,6 +45,7 @@ function runIngest(options: {
   const searchedServices: Array<string> = [];
   const fetchedTraces: Array<string> = [];
   const backend: TraceBackendInterface = {
+    errorFilter: 'unreliable',
     listServices: Effect.succeed(options.services),
     listOperations: () => Effect.succeed([]),
     searchFullTraces: () => Effect.succeed([]),
