@@ -24,7 +24,7 @@ import {
   hasLogProvider,
   type LogServiceConfig,
   otelServiceName,
-  type TracingConfig,
+  type TraceSourceConfig,
 } from '#/config.ts';
 import {
   causeMessage,
@@ -33,6 +33,7 @@ import {
   stdoutIsTerminal,
 } from '#/output.ts';
 import {
+  firstTraceSource,
   globalOptions,
   type ResolvedProject,
   resolveProject,
@@ -134,7 +135,7 @@ const checkTracing = (resolved: ResolvedProject) =>
     ),
   );
 
-const tracingStatus = (resolved: ResolvedProject, tracing: TracingConfig) =>
+const tracingStatus = (resolved: ResolvedProject, tracing: TraceSourceConfig) =>
   Effect.all({
     headers: Effect.forEach(
       Object.entries(tracing.headers ?? {}),
@@ -161,10 +162,11 @@ export const servicesCommand = Command.make(
     Effect.gen(function* () {
       const resolved = yield* resolveProject(args);
       const mode = outputMode(args.json);
+      const source = firstTraceSource(resolved);
       const tracing =
-        resolved.project.tracing === undefined
+        source === undefined
           ? undefined
-          : yield* tracingStatus(resolved, resolved.project.tracing);
+          : yield* tracingStatus(resolved, source);
       const jaegerServices =
         tracing?.check.status === 'reachable'
           ? tracing.check.services

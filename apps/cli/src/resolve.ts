@@ -23,6 +23,7 @@ import {
   resolveDefaultConfigPath,
   type SecretRef,
   type ServiceConfig,
+  traceSources,
 } from '#/config.ts';
 import {
   EnvVarMissing,
@@ -481,14 +482,18 @@ const noTracingConfig = (resolved: ResolvedProject) =>
     hint: `add to ${resolved.configSource === 'repo' ? 'the top level of' : 'the project in'} ${resolved.configPath}: ${TRACING_HINT_EXAMPLE}; see \`traces skills get core --file references/tracing.md\``,
   });
 
+/** The project's only source, or its first when it declares several; routing by service replaces this. */
+export const firstTraceSource = (resolved: ResolvedProject) =>
+  Object.values(traceSources(resolved.project.tracing))[0];
+
 export const resolveTraceBackend = (resolved: ResolvedProject) =>
   Effect.gen(function* () {
-    const tracing = resolved.project.tracing;
-    if (tracing === undefined) {
+    const source = firstTraceSource(resolved);
+    if (source === undefined) {
       return yield* noTracingConfig(resolved);
     }
-    const headers = yield* resolveHeaders(tracing.headers);
-    return yield* makeJaegerBackend({ url: tracing.url, headers });
+    const headers = yield* resolveHeaders(source.headers);
+    return yield* makeJaegerBackend({ url: source.url, headers });
   });
 
 /** Like `resolveService` for trace commands: the service needs no log provider, only an otelService. */

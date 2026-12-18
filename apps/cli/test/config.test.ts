@@ -7,6 +7,8 @@ import {
   hasLogProvider,
   otelServiceName,
   readConfig,
+  traceSourceName,
+  traceSources,
 } from '#/config.ts';
 
 const decode = (value: unknown) =>
@@ -308,6 +310,156 @@ describe('config decode: tracing', () => {
       project({ tracing: { provider: 'tempo', url: 'https://j.example.com' } }),
     );
     expect(badProvider._tag).toBe('Failure');
+  });
+});
+
+const jaeger = (url: string) => ({ provider: 'jaeger' as const, url });
+
+const failureOf = async (value: unknown) => {
+  const result = await decode(value);
+  if (result._tag === 'Success') throw new Error('expected a decode failure');
+  return result.failure;
+};
+
+describe('config decode: named trace sources', () => {
+  const tracing = {
+    main: jaeger('https://main.example.com'),
+    staging: jaeger('https://staging.example.com'),
+  };
+
+  const withServices = (
+    services: Record<string, unknown>,
+    extra: Record<string, unknown> = { tracing },
+  ) => project({ services, ...extra });
+
+  test('accepts a map of named sources bound per service', async () => {
+    const result = await decode(
+      withServices({
+        web: { provider: 'vercel', project: 'p', tracing: 'main' },
+        api: { otelService: 'api', tracing: 'staging' },
+      }),
+    );
+    expect(result._tag).toBe('Success');
+    if (result._tag === 'Success') {
+      expect(traceSources(result.success.projects.app?.tracing)).toEqual(
+        tracing,
+      );
+    }
+  });
+
+  test('the single form normalizes to one source named default', async () => {
+    const result = await decode(
+      project({ tracing: jaeger('http://localhost:16686') }),
+    );
+    expect(result._tag).toBe('Success');
+    if (result._tag === 'Success') {
+      expect(traceSources(result.success.projects.app?.tracing)).toEqual({
+        default: jaeger('http://localhost:16686'),
+      });
+    }
+  });
+
+  test('no tracing means no sources', () => {
+    expect(traceSources(undefined)).toEqual({});
+  });
+
+  test('a one-source map needs no binding, and a service may still name it', async () => {
+    const one = { main: jaeger('https://main.example.com') };
+    const result = await decode(
+      withServices(
+        {
+          web: { provider: 'vercel', project: 'p' },
+          api: { provider: 'vercel', project: 'q', tracing: 'main' },
+        },
+        { tracing: one },
+      ),
+    );
+    expect(result._tag).toBe('Success');
+    if (result._tag === 'Success') {
+      const app = result.success.projects.app;
+      const web = app?.services.web;
+      expect(web && traceSourceName(app?.tracing, web)).toBe('main');
+    }
+  });
+
+  test('a single-form service may name the default source', async () => {
+    const result = await decode(
+      project({
+        tracing: jaeger('http://localhost:16686'),
+        services: { web: { otelService: 'web', tracing: 'default' } },
+      }),
+    );
+    expect(result._tag).toBe('Success');
+  });
+
+  test('traceSourceName prefers the named source, then the only one', () => {
+    const web = { provider: 'vercel', project: 'p' } as const;
+    expect(traceSourceName(tracing, { ...web, tracing: 'staging' })).toBe(
+      'staging',
+    );
+    expect(traceSourceName(jaeger('http://j'), web)).toBe('default');
+    expect(traceSourceName({ main: tracing.main }, web)).toBe('main');
+    expect(traceSourceName(undefined, web)).toBeUndefined();
+  });
+
+  test('a service naming an undeclared source reports services.<name>.tracing', async () => {
+    const failure = await failureOf(
+      withServices({ api: { otelService: 'api', tracing: 'nope' } }),
+    );
+    expect(failure.message).toContain('names trace source "nope"');
+    expect(failure.hint).toContain('services.api.tracing');
+  });
+
+  test('a service setting tracing without project sources reports its path', async () => {
+    const failure = await failureOf(
+      withServices({ api: { otelService: 'api', tracing: 'main' } }, {}),
+    );
+    expect(failure.message).toContain('the project has no `tracing`');
+    expect(failure.hint).toContain('services.api.tracing');
+  });
+
+  test('an unbound service in a multi-source project reports its path', async () => {
+    const failure = await failureOf(
+      withServices({
+        web: { otelService: 'web', tracing: 'main' },
+        api: { otelService: 'api' },
+      }),
+    );
+    expect(failure.message).toContain(
+      'service "api" must name its trace source',
+    );
+    expect(failure.hint).toContain('services.api.tracing');
+  });
+
+  test('rejects an empty source map', async () => {
+    const failure = await failureOf(
+      withServices({ web: { otelService: 'w' } }, { tracing: {} }),
+    );
+    expect(failure.message).toContain('at least one source');
+  });
+
+  test('rejects an invalid source name', async () => {
+    const failure = await failureOf(
+      withServices(
+        { web: { otelService: 'w' } },
+        { tracing: { 'bad name': jaeger('https://j.example.com') } },
+      ),
+    );
+    expect(failure.message).toContain('bad name');
+  });
+
+  test('a bad source inside a map is rejected', async () => {
+    const failure = await failureOf(
+      withServices(
+        { web: { otelService: 'w' } },
+        {
+          tracing: {
+            main: { provider: 'tempo', url: 'https://j.example.com' },
+          },
+        },
+      ),
+    );
+    expect(failure.message).toContain('main');
   });
 });
 
