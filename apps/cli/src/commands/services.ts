@@ -122,11 +122,9 @@ const checkTracing = (
   envFlag: Option.Option<string>,
 ) =>
   buildTraceBackend(resolved, sourceName, envFlag).pipe(
-    Effect.flatMap((backend) =>
-      backend.listServices.pipe(
-        Effect.timeout(`${CHECK_TIMEOUT_SECONDS} seconds`),
-      ),
-    ),
+    Effect.flatMap((backend) => backend.listServices),
+    // Building a Railway backend makes a network call, so it shares the timeout.
+    Effect.timeout(`${CHECK_TIMEOUT_SECONDS} seconds`),
     Effect.map((services): TracingCheck => ({ status: 'reachable', services })),
     Effect.catch((error) =>
       Effect.succeed<TracingCheck>(
