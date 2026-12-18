@@ -146,7 +146,7 @@ describe('JaegerBackendLayer', () => {
     expect(result[0]?.traceId).toBeDefined();
   });
 
-  test('searchTraces fails with JaegerBadResponse when the full-traces fallback returns non-2xx', async () => {
+  test('searchTraces fails with TraceBackendBadResponse when the full-traces fallback returns non-2xx', async () => {
     const query =
       '?query.service_name=web&query.start_time_min=2020-01-01T00%3A00%3A00Z&query.start_time_max=2030-01-01T00%3A00%3A00Z';
     const handlers = {
@@ -167,8 +167,8 @@ describe('JaegerBackendLayer', () => {
       );
     });
     const error = await runWithMockClient(handlers, effect);
-    expect(error._tag).toBe('JaegerBadResponse');
-    if (error._tag === 'JaegerBadResponse') {
+    expect(error._tag).toBe('TraceBackendBadResponse');
+    if (error._tag === 'TraceBackendBadResponse') {
       expect(error.status).toBe(500);
     }
   });

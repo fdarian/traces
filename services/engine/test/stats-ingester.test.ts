@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from 'bun:test';
 import { unlinkSync } from 'node:fs';
 import {
-  JaegerUnreachable,
   TraceBackend,
   type TraceBackendInterface,
+  TraceBackendUnreachable,
   type TraceSummary,
 } from '@traces/core';
 import { ConfigProvider, Effect, Layer, Option } from 'effect';
@@ -98,7 +98,7 @@ function runTick(options: {
     searchTraces: (query) => {
       if (options.failingServices?.includes(query.service)) {
         return Effect.fail(
-          new JaegerUnreachable({ cause: new Error('jaeger down') }),
+          new TraceBackendUnreachable({ cause: new Error('jaeger down') }),
         );
       }
       const min = parseRfc3339Nano(query.startTimeMin);

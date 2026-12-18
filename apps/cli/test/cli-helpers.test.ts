@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import {
   type Deployment,
-  JaegerBadResponse,
   type LogRecord,
   ProviderAuthError,
   ProviderNotFound,
   ProviderToolMissing,
+  TraceBackendBadResponse,
 } from '@traces/core';
 import { Cause, Console, Context, Effect, Exit, Schema } from 'effect';
 import { CliError, type CliOutput, type HelpDoc } from 'effect/cli';
@@ -216,7 +216,7 @@ describe('renderError', () => {
     expect(rendered.code).toBe(EXIT_CODES.usage);
   });
 
-  describe('JaegerBadResponse', () => {
+  describe('TraceBackendBadResponse', () => {
     const badResponse = (
       fields: {
         status: number;
@@ -226,7 +226,7 @@ describe('renderError', () => {
       cause: unknown = new Error('Expected a valid JSON string'),
     ) =>
       renderError(
-        new JaegerBadResponse({
+        new TraceBackendBadResponse({
           cause,
           ...fields,
         }),

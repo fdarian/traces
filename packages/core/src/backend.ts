@@ -1,8 +1,8 @@
 import { Context, type Effect, type Option } from 'effect';
 import type {
-  JaegerBadResponse,
-  JaegerUnreachable,
+  TraceBackendBadResponse,
   TraceBackendUnauthorized,
+  TraceBackendUnreachable,
   TraceNotFound,
 } from './errors.js';
 import type { Trace, TraceSummary } from './model.js';
@@ -24,21 +24,27 @@ export interface TraceQuery {
 export interface TraceBackend {
   readonly listServices: Effect.Effect<
     ReadonlyArray<string>,
-    JaegerUnreachable | JaegerBadResponse | TraceBackendUnauthorized,
+    | TraceBackendUnreachable
+    | TraceBackendBadResponse
+    | TraceBackendUnauthorized,
     never
   >;
   readonly listOperations: (
     service: string,
   ) => Effect.Effect<
     ReadonlyArray<string>,
-    JaegerUnreachable | JaegerBadResponse | TraceBackendUnauthorized,
+    | TraceBackendUnreachable
+    | TraceBackendBadResponse
+    | TraceBackendUnauthorized,
     never
   >;
   readonly searchTraces: (
     query: TraceQuery,
   ) => Effect.Effect<
     ReadonlyArray<TraceSummary>,
-    JaegerUnreachable | JaegerBadResponse | TraceBackendUnauthorized,
+    | TraceBackendUnreachable
+    | TraceBackendBadResponse
+    | TraceBackendUnauthorized,
     never
   >;
   /**
@@ -51,7 +57,9 @@ export interface TraceBackend {
     query: TraceQuery,
   ) => Effect.Effect<
     ReadonlyArray<Trace>,
-    JaegerUnreachable | JaegerBadResponse | TraceBackendUnauthorized,
+    | TraceBackendUnreachable
+    | TraceBackendBadResponse
+    | TraceBackendUnauthorized,
     never
   >;
   /**
@@ -63,15 +71,17 @@ export interface TraceBackend {
     query: TraceQuery,
   ) => Effect.Effect<
     Option.Option<ReadonlyArray<TraceSummary>>,
-    JaegerUnreachable | JaegerBadResponse | TraceBackendUnauthorized,
+    | TraceBackendUnreachable
+    | TraceBackendBadResponse
+    | TraceBackendUnauthorized,
     never
   >;
   readonly getTrace: (
     traceId: string,
   ) => Effect.Effect<
     Trace,
-    | JaegerUnreachable
-    | JaegerBadResponse
+    | TraceBackendUnreachable
+    | TraceBackendBadResponse
     | TraceNotFound
     | TraceBackendUnauthorized,
     never

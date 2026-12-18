@@ -3,12 +3,12 @@ import {
   extractExceptionInfo,
   fingerprintFromErrorSpan,
   fingerprintFromException,
-  type JaegerBadResponse,
-  type JaegerUnreachable,
   type Span,
   serializeAttribute,
   TraceBackend,
+  type TraceBackendBadResponse,
   type TraceBackendUnauthorized,
+  type TraceBackendUnreachable,
 } from '@traces/core';
 import { Config, Effect, Fiber, Layer, Ref, Schedule } from 'effect';
 import type { IssueStoreError } from '#/issues/errors';
@@ -51,8 +51,8 @@ const ingestService = (
   windowScaleRef: Ref.Ref<Map<string, number>>,
 ): Effect.Effect<
   void,
-  | JaegerUnreachable
-  | JaegerBadResponse
+  | TraceBackendUnreachable
+  | TraceBackendBadResponse
   | TraceBackendUnauthorized
   | IssueStoreError,
   TraceBackend | IssueStore
@@ -190,8 +190,8 @@ const ingestTick = (
   windowScaleRef: Ref.Ref<Map<string, number>>,
 ): Effect.Effect<
   void,
-  | JaegerUnreachable
-  | JaegerBadResponse
+  | TraceBackendUnreachable
+  | TraceBackendBadResponse
   | TraceBackendUnauthorized
   | IssueStoreError,
   TraceBackend | IssueStore

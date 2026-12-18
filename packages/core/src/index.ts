@@ -5,9 +5,9 @@ export type {
 export { TraceBackend } from './backend.js';
 
 export {
-  JaegerBadResponse,
-  JaegerUnreachable,
+  TraceBackendBadResponse,
   TraceBackendUnauthorized,
+  TraceBackendUnreachable,
   TraceNotFound,
 } from './errors.js';
 export {

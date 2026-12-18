@@ -51,7 +51,7 @@ export const toTraceCursor = (
   next: PageResume,
   mode?: ErrorScanMode,
 ): Cursor => ({
-  kind: 'jaeger-time',
+  kind: 'trace-time',
   since: since.getTime(),
   before: next.before,
   seen: next.seen,
@@ -59,7 +59,7 @@ export const toTraceCursor = (
 });
 
 export const fromTraceCursor = (cursor: Cursor) =>
-  cursor.kind === 'jaeger-time'
+  cursor.kind === 'trace-time'
     ? Effect.succeed({
         since: new Date(cursor.since),
         resume: {

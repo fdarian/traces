@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test';
 import { call, ORPCError } from '@orpc/server';
 import {
-  JaegerUnreachable,
   TraceBackend,
   type TraceBackendInterface,
   TraceBackendUnauthorized,
+  TraceBackendUnreachable,
   TraceNotFound,
 } from '@traces/core';
 import { Context, Effect, Option } from 'effect';
@@ -21,7 +21,9 @@ const stubBackend: TraceBackendInterface = {
   searchTraces: () => Effect.succeed([]),
   getTrace: (traceId) => {
     if (traceId === 'unreachable') {
-      return Effect.fail(new JaegerUnreachable({ cause: new Error('down') }));
+      return Effect.fail(
+        new TraceBackendUnreachable({ cause: new Error('down') }),
+      );
     }
     if (traceId === 'unauthorized') {
       return Effect.fail(
@@ -55,7 +57,7 @@ test('traces.get on a missing trace yields TRACE_NOT_FOUND', async () => {
   expect(error.data).toEqual({ traceId: 'abc' });
 });
 
-test('traces.get maps JaegerUnreachable to JAEGER_UNREACHABLE', async () => {
+test('traces.get maps TraceBackendUnreachable to JAEGER_UNREACHABLE', async () => {
   const error = await call(
     router.traces.get,
     { traceId: 'unreachable' },

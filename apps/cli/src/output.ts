@@ -2,8 +2,6 @@ import {
   type Deployment,
   firstLine,
   InvalidCursor,
-  JaegerBadResponse,
-  JaegerUnreachable,
   type LogRecord,
   NoReadyDeployment,
   type Provider,
@@ -13,7 +11,9 @@ import {
   ProviderResponseInvalid,
   ProviderToolMissing,
   type SpanRow,
+  TraceBackendBadResponse,
   TraceBackendUnauthorized,
+  TraceBackendUnreachable,
   TraceNotFound,
   type TraceRow,
 } from '@traces/core';
@@ -289,7 +289,7 @@ const failsBelowRoot = (cause: unknown): boolean =>
     (issue) => issue.path !== undefined && issue.path.length > 0,
   );
 
-const badResponseHint = (error: JaegerBadResponse): string => {
+const badResponseHint = (error: TraceBackendBadResponse): string => {
   if (error.status >= 300 && error.status < 400) {
     return 'the URL redirects; use the final URL as tracing.url';
   }
@@ -430,14 +430,14 @@ export const renderError = (error: unknown): RenderedError => {
       code: EXIT_CODES.auth,
     };
   }
-  if (error instanceof JaegerUnreachable) {
+  if (error instanceof TraceBackendUnreachable) {
     return {
       message: `tracing backend unreachable: ${causeMessage(error.cause)}`,
       hint: 'check tracing.url in the config and the network; `traces services` shows the URL',
       code: EXIT_CODES.runtime,
     };
   }
-  if (error instanceof JaegerBadResponse) {
+  if (error instanceof TraceBackendBadResponse) {
     const received =
       error.contentType === undefined
         ? `HTTP ${error.status}`

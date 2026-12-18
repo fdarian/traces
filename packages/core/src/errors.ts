@@ -1,14 +1,14 @@
 import { Schema } from 'effect';
 
-export class JaegerUnreachable extends Schema.TaggedError<JaegerUnreachable>()(
-  'JaegerUnreachable',
+export class TraceBackendUnreachable extends Schema.TaggedError<TraceBackendUnreachable>()(
+  'TraceBackendUnreachable',
   {
     cause: Schema.Defect(),
   },
 ) {}
 
-export class JaegerBadResponse extends Schema.TaggedError<JaegerBadResponse>()(
-  'JaegerBadResponse',
+export class TraceBackendBadResponse extends Schema.TaggedError<TraceBackendBadResponse>()(
+  'TraceBackendBadResponse',
   {
     cause: Schema.Defect(),
     status: Schema.Number,
