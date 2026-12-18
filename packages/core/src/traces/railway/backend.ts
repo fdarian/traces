@@ -81,6 +81,12 @@ const UNKNOWN_SERVICE = /No service named/;
 
 const HTTP_FAILURE = /^[^:]+: HTTP (\d{3}): ([\s\S]*)$/;
 
+/** What the `railway api` transport reports for a failed query, GraphQL errors included. */
+const CLI_FAILURE = /^railway api failed: ([\s\S]*)$/;
+
+/** The HTTP client's 429 message, and RailQL's own error text (which either transport can carry). */
+const RATE_LIMITED = /Too many RailQL queries|rate limited by Railway/i;
+
 const toBackendError =
   (environmentId: string) =>
   (error: RailwayFailure): BackendFailure => {
@@ -94,37 +100,32 @@ const toBackendError =
           hint: UNAUTHORIZED_HINT,
         });
       case 'ProviderRequestError': {
-        const match =
-          error.cause instanceof Error
-            ? HTTP_FAILURE.exec(error.cause.message)
-            : null;
-        const status = match?.[1];
-        const detail = match?.[2];
-        if (
-          error.cause instanceof Error &&
-          UNKNOWN_SERVICE.test(error.cause.message)
-        ) {
-          return new TraceBackendBadResponse({
-            cause: error.cause,
-            status: 400,
-            body: (detail ?? error.cause.message)
-              .replace(/\s+/g, ' ')
-              .trim()
-              .slice(0, 120),
-            hint: UNKNOWN_SERVICE_HINT,
+        const cause = error.cause;
+        if (!(cause instanceof Error)) {
+          return new TraceBackendUnreachable({ cause });
+        }
+        const http = HTTP_FAILURE.exec(cause.message);
+        const cli = CLI_FAILURE.exec(cause.message);
+        const detail = http?.[2] ?? cli?.[1] ?? cause.message;
+        const badResponse = (status: number, hint: string) =>
+          new TraceBackendBadResponse({
+            cause,
+            status,
+            body: detail.replace(/\s+/g, ' ').trim().slice(0, 120),
+            hint,
           });
+        if (RATE_LIMITED.test(cause.message)) {
+          return badResponse(429, RATE_LIMIT_HINT);
         }
-        if (status === undefined || detail === undefined) {
-          return new TraceBackendUnreachable({ cause: error.cause });
+        if (UNKNOWN_SERVICE.test(cause.message)) {
+          return badResponse(400, UNKNOWN_SERVICE_HINT);
         }
-        return new TraceBackendBadResponse({
-          cause: error.cause,
-          status: Number(status),
-          body: detail.replace(/\s+/g, ' ').trim().slice(0, 120),
-          hint: /Too many RailQL queries/i.test(detail)
-            ? RATE_LIMIT_HINT
-            : HTTP_FAILURE_HINT,
-        });
+        if (http?.[1] !== undefined) {
+          return badResponse(Number(http[1]), HTTP_FAILURE_HINT);
+        }
+        // `railway api` reports GraphQL errors without a status; the HTTP client's GraphQL errors arrive as 200.
+        if (cli !== null) return badResponse(200, HTTP_FAILURE_HINT);
+        return new TraceBackendUnreachable({ cause });
       }
       case 'ProviderResponseInvalid':
         return new TraceBackendBadResponse({

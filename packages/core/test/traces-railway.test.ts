@@ -584,6 +584,52 @@ describe('railway errors', () => {
     expect((error as TraceBackendBadResponse).hint).toContain('wait a minute');
   });
 
+  test.each([
+    ['railway api failed: Too many RailQL queries were requested.'],
+    ['rate limited by Railway'],
+  ])('%s is a 429 that says to wait', async (message) => {
+    const backend = backendFor(() => ({
+      fail: new ProviderRequestError({
+        provider: 'railway',
+        cause: new Error(message),
+      }),
+    }));
+    const error = failure(await runExit(backend.listServices));
+    expect(error).toBeInstanceOf(TraceBackendBadResponse);
+    expect((error as TraceBackendBadResponse).status).toBe(429);
+    expect((error as TraceBackendBadResponse).hint).toContain('wait a minute');
+  });
+
+  test('a GraphQL error from the railway CLI is a bad response carrying the detail', async () => {
+    const backend = backendFor(() => ({
+      fail: new ProviderRequestError({
+        provider: 'railway',
+        cause: new Error('railway api failed: query is invalid'),
+      }),
+    }));
+    const error = failure(await runExit(backend.listServices));
+    expect(error).toBeInstanceOf(TraceBackendBadResponse);
+    expect((error as TraceBackendBadResponse).status).toBe(200);
+    expect((error as TraceBackendBadResponse).body).toBe('query is invalid');
+  });
+
+  test('an unknown service from the railway CLI gets the service hint', async () => {
+    const backend = backendFor(() => ({
+      fail: new ProviderRequestError({
+        provider: 'railway',
+        cause: new Error(
+          'railway api failed: No service named `acme-web` in this environment.',
+        ),
+      }),
+    }));
+    const error = failure(await runExit(backend.searchTraces(query)));
+    expect(error).toBeInstanceOf(TraceBackendBadResponse);
+    expect((error as TraceBackendBadResponse).status).toBe(400);
+    expect((error as TraceBackendBadResponse).hint).toContain(
+      'traces services',
+    );
+  });
+
   test('a reply that does not match the expected shape is a bad response', async () => {
     const backend = backendFor(() => ({
       data: { railqlQuery: { rows: 'no' } },
