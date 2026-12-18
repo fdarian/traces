@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { Effect, Exit } from 'effect';
+import { Effect, Exit, Option } from 'effect';
 import {
   type Span,
+  stitchResult,
   stitchTrace,
   TraceBackendBadResponse,
   type TraceBackendInterface,
@@ -54,6 +55,29 @@ const stitch = (sources: Record<string, TraceBackendInterface>) =>
     TRACE_ID,
   );
 
+const stitchAndResolve = (sources: Record<string, TraceBackendInterface>) =>
+  stitch(sources).pipe(
+    Effect.flatMap((stitched) => stitchResult(stitched, TRACE_ID)),
+  );
+
+const failureOf = <A, E>(exit: Exit.Exit<A, E>) =>
+  Exit.isFailure(exit) ? Exit.findErrorOption(exit) : Option.none();
+
+const unauthorized = backendOf(
+  () => new TraceBackendUnauthorized({ status: 401, url: 'http://x' }),
+);
+const badResponse = backendOf(
+  () =>
+    new TraceBackendBadResponse({
+      cause: new Error('bad'),
+      status: 502,
+      body: '',
+    }),
+);
+
+const spansOf = (trace: Option.Option<{ spans: ReadonlyArray<Span> }>) =>
+  Option.isSome(trace) ? trace.value.spans : [];
+
 describe('stitchTrace', () => {
   test('merges the spans of every source that has some, in source order', async () => {
     const result = await Effect.runPromise(
@@ -62,8 +86,14 @@ describe('stitchTrace', () => {
         eu: holding(span('b', 'a')),
       }),
     );
-    expect(result.trace.traceId).toBe(TRACE_ID);
-    expect(result.trace.spans.map((s) => s.spanId)).toEqual(['root', 'a', 'b']);
+    expect(Option.isSome(result.trace) && result.trace.value.traceId).toBe(
+      TRACE_ID,
+    );
+    expect(spansOf(result.trace).map((s) => s.spanId)).toEqual([
+      'root',
+      'a',
+      'b',
+    ]);
     expect(result.outcomes).toEqual([
       { _tag: 'found', source: 'main', spanCount: 2 },
       { _tag: 'found', source: 'eu', spanCount: 1 },
@@ -76,7 +106,7 @@ describe('stitchTrace', () => {
     const result = await Effect.runPromise(
       stitch({ main: holding(first), eu: holding(second, span('only-eu')) }),
     );
-    expect(result.trace.spans.map((s) => s.name)).toEqual([
+    expect(spansOf(result.trace).map((s) => s.name)).toEqual([
       'from-main',
       'op-only-eu',
     ]);
@@ -86,11 +116,11 @@ describe('stitchTrace', () => {
     ]);
   });
 
-  test('a miss is an outcome, not a failure, while another source has spans', async () => {
+  test('a miss is an outcome while another source has spans', async () => {
     const result = await Effect.runPromise(
       stitch({ main: holding(span('root')), staging: missing }),
     );
-    expect(result.trace.spans).toHaveLength(1);
+    expect(spansOf(result.trace)).toHaveLength(1);
     expect(result.outcomes.map((o) => `${o.source}:${o._tag}`)).toEqual([
       'main:found',
       'staging:notFound',
@@ -101,7 +131,7 @@ describe('stitchTrace', () => {
     const result = await Effect.runPromise(
       stitch({ main: holding(span('root')), eu: unreachable('down') }),
     );
-    expect(result.trace.spans).toHaveLength(1);
+    expect(spansOf(result.trace)).toHaveLength(1);
     const failed = result.outcomes[1];
     expect(failed?._tag).toBe('failed');
     if (failed?._tag === 'failed') {
@@ -110,46 +140,16 @@ describe('stitchTrace', () => {
     }
   });
 
-  test('every source missing fails with TraceNotFound', async () => {
-    const exit = await Effect.runPromiseExit(
-      stitch({ main: missing, staging: missing }),
+  test('never fails: with no spans anywhere it returns no trace and every outcome in source order', async () => {
+    const result = await Effect.runPromise(
+      stitch({ a: missing, b: unreachable('down'), c: unauthorized }),
     );
-    expect(Exit.isFailure(exit)).toBe(true);
-    const failure = Exit.isFailure(exit) ? Exit.findErrorOption(exit) : null;
-    expect(failure?._tag === 'Some' && failure.value).toBeInstanceOf(
-      TraceNotFound,
-    );
-  });
-
-  test('no spans and a failure fails with the first failed source error, even after a miss', async () => {
-    const unauthorized = backendOf(
-      () => new TraceBackendUnauthorized({ status: 401, url: 'http://x' }),
-    );
-    const badResponse = backendOf(
-      () =>
-        new TraceBackendBadResponse({
-          cause: new Error('bad'),
-          status: 502,
-          body: '',
-        }),
-    );
-    const exit = await Effect.runPromiseExit(
-      stitch({ a: missing, b: unauthorized, c: badResponse }),
-    );
-    const failure = Exit.isFailure(exit) ? Exit.findErrorOption(exit) : null;
-    expect(failure?._tag === 'Some' && failure.value).toBeInstanceOf(
-      TraceBackendUnauthorized,
-    );
-  });
-
-  test('a source that is not found is not a failure, so a miss plus a failure raises the failure', async () => {
-    const exit = await Effect.runPromiseExit(
-      stitch({ a: missing, b: unreachable('down') }),
-    );
-    const failure = Exit.isFailure(exit) ? Exit.findErrorOption(exit) : null;
-    expect(failure?._tag === 'Some' && failure.value).toBeInstanceOf(
-      TraceBackendUnreachable,
-    );
+    expect(Option.isNone(result.trace)).toBe(true);
+    expect(result.outcomes.map((o) => `${o.source}:${o._tag}`)).toEqual([
+      'a:notFound',
+      'b:failed',
+      'c:failed',
+    ]);
   });
 
   test('queries every source concurrently', async () => {
@@ -167,5 +167,64 @@ describe('stitchTrace', () => {
       stitch({ a: slow('a'), b: slow('b'), c: slow('c') }),
     );
     expect(events.slice(0, 3)).toEqual(['start:a', 'start:b', 'start:c']);
+  });
+});
+
+describe('stitchResult', () => {
+  test('returns the trace when any source has spans, whatever the others did', async () => {
+    const trace = await Effect.runPromise(
+      stitchAndResolve({
+        a: missing,
+        b: unreachable('down'),
+        c: holding(span('root')),
+      }),
+    );
+    expect(trace.spans.map((s) => s.spanId)).toEqual(['root']);
+  });
+
+  test('every source missing fails with TraceNotFound', async () => {
+    const exit = await Effect.runPromiseExit(
+      stitchAndResolve({ main: missing, staging: missing }),
+    );
+    const failure = failureOf(exit);
+    expect(Option.isSome(failure) && failure.value).toBeInstanceOf(
+      TraceNotFound,
+    );
+  });
+
+  test('no spans and a failure fails with the first failed source error, even after a miss', async () => {
+    const exit = await Effect.runPromiseExit(
+      stitchAndResolve({ a: missing, b: unauthorized, c: badResponse }),
+    );
+    const failure = failureOf(exit);
+    expect(Option.isSome(failure) && failure.value).toBeInstanceOf(
+      TraceBackendUnauthorized,
+    );
+  });
+
+  test('a miss is not a failure, so a miss plus a failure raises the failure', async () => {
+    const exit = await Effect.runPromiseExit(
+      stitchAndResolve({ a: missing, b: unreachable('down') }),
+    );
+    const failure = failureOf(exit);
+    expect(Option.isSome(failure) && failure.value).toBeInstanceOf(
+      TraceBackendUnreachable,
+    );
+  });
+
+  test('failed outcomes of a widened error type take part in the rule', async () => {
+    class BuildFailed {
+      readonly _tag = 'BuildFailed';
+    }
+    const widened = {
+      trace: Option.none(),
+      outcomes: [
+        { _tag: 'notFound' as const, source: 'a' },
+        { _tag: 'failed' as const, source: 'b', error: new BuildFailed() },
+      ],
+    };
+    const exit = await Effect.runPromiseExit(stitchResult(widened, TRACE_ID));
+    const failure = failureOf(exit);
+    expect(Option.isSome(failure) && failure.value).toBeInstanceOf(BuildFailed);
   });
 });

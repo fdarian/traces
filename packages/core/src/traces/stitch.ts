@@ -18,8 +18,12 @@ export interface StitchSource {
   readonly backend: TraceBackend;
 }
 
-/** What one source contributed; `spanCount` counts the spans it returned, duplicates included. */
-export type StitchOutcome =
+/**
+ * What one source contributed; `spanCount` counts the spans it returned,
+ * duplicates included. `E` is what a failed source carries: callers that
+ * fail sources before they are asked (a backend that cannot be built) widen it.
+ */
+export type StitchOutcome<E = StitchFailure> =
   | {
       readonly _tag: 'found';
       readonly source: string;
@@ -29,26 +33,25 @@ export type StitchOutcome =
   | {
       readonly _tag: 'failed';
       readonly source: string;
-      readonly error: StitchFailure;
+      readonly error: E;
     };
 
-export interface StitchedTrace {
-  readonly trace: Trace;
+export interface StitchedTrace<E = StitchFailure> {
+  /** None when no source returned spans. */
+  readonly trace: Option.Option<Trace>;
   /** One per source, in the order the sources were given. */
-  readonly outcomes: ReadonlyArray<StitchOutcome>;
+  readonly outcomes: ReadonlyArray<StitchOutcome<E>>;
 }
 
 /**
  * Asks every source for the trace and merges the spans, keeping the first copy
- * of a span ID in source order. A source that answers with spans is enough: the
- * others' misses and failures are reported in `outcomes`, not raised. Fails
- * with `TraceNotFound` when every source missed, and with the first failed
- * source's error when no spans were found and any source failed.
+ * of a span ID in source order. Never fails: misses and failures are reported
+ * in `outcomes`; `stitchResult` decides whether they amount to an error.
  */
 export const stitchTrace = (
   sources: ReadonlyArray<StitchSource>,
   traceId: string,
-): Effect.Effect<StitchedTrace, TraceNotFound | StitchFailure> =>
+): Effect.Effect<StitchedTrace> =>
   Effect.gen(function* () {
     const results = yield* Effect.forEach(
       sources,
@@ -94,11 +97,29 @@ export const stitchTrace = (
       }
     }
 
-    if (resolvedTraceId === undefined) {
-      for (const outcome of outcomes) {
-        if (outcome._tag === 'failed') return yield* outcome.error;
-      }
-      return yield* new TraceNotFound({ traceId });
+    return {
+      trace:
+        resolvedTraceId === undefined
+          ? Option.none()
+          : Option.some({ traceId: resolvedTraceId, spans }),
+      outcomes,
+    };
+  });
+
+/**
+ * The trace when any source returned spans: the others' misses and failures
+ * are not errors then. Otherwise fails with `TraceNotFound` when every source
+ * missed, and with the first failed source's error (in source order) when any
+ * source failed.
+ */
+export const stitchResult = <E>(
+  stitched: StitchedTrace<E>,
+  traceId: string,
+): Effect.Effect<Trace, TraceNotFound | E> =>
+  Effect.gen(function* () {
+    if (Option.isSome(stitched.trace)) return stitched.trace.value;
+    for (const outcome of stitched.outcomes) {
+      if (outcome._tag === 'failed') return yield* Effect.fail(outcome.error);
     }
-    return { trace: { traceId: resolvedTraceId, spans }, outcomes };
+    return yield* new TraceNotFound({ traceId });
   });

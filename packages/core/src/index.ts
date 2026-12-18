@@ -168,4 +168,4 @@ export type {
   StitchOutcome,
   StitchSource,
 } from './traces/stitch.js';
-export { stitchTrace } from './traces/stitch.js';
+export { stitchResult, stitchTrace } from './traces/stitch.js';
