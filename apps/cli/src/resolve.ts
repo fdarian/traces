@@ -484,12 +484,6 @@ export const noTracingConfig = (resolved: ResolvedProject) =>
     hint: `add to ${resolved.configSource === 'repo' ? 'the top level of' : 'the project in'} ${resolved.configPath}: ${TRACING_HINT_EXAMPLE}; see \`traces skills get core --file references/tracing.md\``,
   });
 
-/** The project's only source, or its first when it declares several. `trace` and `services` use it until they read every source. */
-export const firstTraceSource = (resolved: ResolvedProject) => {
-  const first = Object.entries(traceSources(resolved.project.tracing))[0];
-  return first === undefined ? undefined : { name: first[0], config: first[1] };
-};
-
 /** A trace source as commands name it: `provider` picks wording and the provider of a trace error group. */
 export interface TraceSourceRef {
   readonly name: string;

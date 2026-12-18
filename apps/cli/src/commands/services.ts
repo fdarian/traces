@@ -25,6 +25,8 @@ import {
   type LogServiceConfig,
   otelServiceName,
   type TraceSourceConfig,
+  traceSourceName,
+  traceSources,
 } from '#/config.ts';
 import {
   causeMessage,
@@ -34,7 +36,6 @@ import {
 } from '#/output.ts';
 import {
   buildTraceBackend,
-  firstTraceSource,
   globalOptions,
   type ResolvedProject,
   resolveProject,
@@ -112,7 +113,7 @@ const headerStatus = (name: string, value: HeaderValue) => {
 
 const CHECK_TIMEOUT_SECONDS = 5;
 
-/** One `listServices` call, run only for a project with `tracing`; every failure becomes a status rather than aborting the command. */
+/** One `listServices` call per trace source; every failure becomes that source's status rather than aborting the command. */
 const checkTracing = (resolved: ResolvedProject, sourceName: string) =>
   buildTraceBackend(resolved, sourceName).pipe(
     Effect.flatMap((backend) =>
@@ -149,6 +150,7 @@ const tracingStatus = (
   }).pipe(
     Effect.map(
       (status): TracingStatus => ({
+        name: sourceName,
         provider: tracing.provider,
         url: tracing.url,
         headers: status.headers,
@@ -166,19 +168,22 @@ export const servicesCommand = Command.make(
     Effect.gen(function* () {
       const resolved = yield* resolveProject(args);
       const mode = outputMode(args.json);
-      const source = firstTraceSource(resolved);
-      const tracing =
-        source === undefined
+      const tracing = yield* Effect.forEach(
+        Object.entries(traceSources(resolved.project.tracing)),
+        ([name, config]) => tracingStatus(resolved, name, config),
+        { concurrency: 'unbounded' },
+      );
+      const reportedBy = new Map(
+        tracing.flatMap((source) =>
+          source.check.status === 'reachable'
+            ? [[source.name, source.check.services] as const]
+            : [],
+        ),
+      );
+      const inSource = (sourceName: string | undefined, otelService: string) =>
+        sourceName === undefined
           ? undefined
-          : yield* tracingStatus(resolved, source.name, source.config);
-      const jaegerServices =
-        tracing?.check.status === 'reachable'
-          ? tracing.check.services
-          : undefined;
-      const inJaeger = (otelService: string) =>
-        jaegerServices === undefined
-          ? undefined
-          : jaegerServices.includes(otelService);
+          : reportedBy.get(sourceName)?.includes(otelService);
       const authCache = new Map<string, AuthStatus>();
       const services: Array<ServiceEntry> = [];
       const authChecks: Array<{
@@ -186,14 +191,16 @@ export const servicesCommand = Command.make(
         readonly auth: AuthStatus;
       }> = [];
       for (const [service, ref] of Object.entries(resolved.project.services)) {
-        const found = inJaeger(otelServiceName(service, ref));
+        const sourceName = traceSourceName(resolved.project.tracing, ref);
+        const found = inSource(sourceName, otelServiceName(service, ref));
         const entry: ServiceEntry = {
           service,
           ...(hasLogProvider(ref) ? { provider: ref.provider } : {}),
           ref,
-          ...(tracing === undefined && ref.otelService === undefined
+          ...(tracing.length === 0 && ref.otelService === undefined
             ? {}
             : { otelService: otelServiceName(service, ref) }),
+          ...(sourceName === undefined ? {} : { traceSource: sourceName }),
           ...(found === undefined ? {} : { otelInJaeger: found }),
         };
         services.push(entry);
@@ -219,11 +226,11 @@ export const servicesCommand = Command.make(
         home: homedir(),
         services,
         providers,
-        ...(tracing === undefined ? {} : { tracing }),
+        tracing,
         warnings: servicesWarnings({
           secretsFile: secrets.filePath,
           fileStatus: yield* secrets.fileStatus,
-          headers: tracing?.headers ?? [],
+          headers: tracing.flatMap((source) => source.headers),
           providers,
         }),
       };
@@ -238,7 +245,7 @@ export const servicesCommand = Command.make(
     'matched project, services, provider auth status',
   ),
   Command.withDescription(
-    "Show the project matched for the current directory (the repo's traces.json, else the global config), its services, whether each provider is authenticated, and the tracing setup (URL, header secrets, otelService) with a live reachability check of the tracing URL.",
+    "Show the project matched for the current directory (the repo's traces.json, else the global config), its services, whether each provider is authenticated, and the tracing setup (each trace source's URL and header secrets, each service's source and otelService) with a live reachability check of every trace source.",
   ),
   Command.withExamples([
     { command: 'traces services' },
