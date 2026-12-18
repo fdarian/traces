@@ -174,7 +174,7 @@ describe('railway trace search queries', () => {
     expect(calls).toHaveLength(0);
   });
 
-  test('a service RailQL does not know has no traces and no operations', async () => {
+  test('a service RailQL does not know is a bad request that names the fix', async () => {
     const unknown: FakeReply = {
       fail: new ProviderRequestError({
         provider: 'railway',
@@ -184,8 +184,22 @@ describe('railway trace search queries', () => {
       }),
     };
     const backend = backendFor(() => unknown);
-    expect(await run(backend.searchTraces(query))).toEqual([]);
-    expect(await run(backend.listOperations('acme-web'))).toEqual([]);
+    const failures = [
+      failure(await runExit(backend.searchTraces(query))),
+      failure(await runExit(backend.searchFullTraces(query))),
+      failure(await runExit(backend.searchTagged(query))),
+      failure(await runExit(backend.listOperations('acme-web'))),
+    ];
+    for (const error of failures) {
+      expect(error).toBeInstanceOf(TraceBackendBadResponse);
+      expect((error as TraceBackendBadResponse).status).toBe(400);
+      expect((error as TraceBackendBadResponse).body).toContain(
+        'No service named',
+      );
+      expect((error as TraceBackendBadResponse).hint).toContain(
+        'traces services',
+      );
+    }
   });
 });
 

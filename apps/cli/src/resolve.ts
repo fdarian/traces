@@ -17,8 +17,8 @@ import {
   type HeaderValue,
   hasLogProvider,
   type LogServiceConfig,
-  otelServiceName,
   type ProjectSettings,
+  queriedServiceName,
   type RailwayServiceConfig,
   railwayEnvironmentFor,
   railwayEnvironmentOf,
@@ -559,7 +559,11 @@ export const resolveTraceService = (
     return {
       resolved,
       name: selected.name,
-      otelService: otelServiceName(selected.name, selected.config),
+      otelService: queriedServiceName(
+        selected.name,
+        selected.config,
+        source.provider,
+      ),
       source,
       backend,
     };
@@ -671,8 +675,12 @@ export const resolveErrorScope = (
     }
     if (traceSide) {
       for (const candidate of candidates) {
-        const otelService = otelServiceName(candidate.name, candidate.config);
         const source = yield* serviceTraceSource(resolved, candidate.config);
+        const otelService = queriedServiceName(
+          candidate.name,
+          candidate.config,
+          source.provider,
+        );
         if (
           traceServices.some(
             (known) =>

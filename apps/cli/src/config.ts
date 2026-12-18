@@ -222,8 +222,26 @@ export const hasLogProvider = (
   config: ServiceConfig,
 ): config is LogServiceConfig => 'provider' in config;
 
-export const otelServiceName = (name: string, config: ServiceConfig) =>
-  config.otelService ?? name;
+/**
+ * The service name a trace source is queried by. `otelService` wins; a Railway service read
+ * from a Railway trace source defaults to its Railway service name, which is what that source
+ * files its spans under, instead of the config key.
+ */
+export const queriedServiceName = (
+  name: string,
+  config: ServiceConfig,
+  sourceProvider: TraceSourceConfig['provider'] | undefined,
+) => {
+  if (config.otelService !== undefined) return config.otelService;
+  if (
+    sourceProvider === 'railway' &&
+    hasLogProvider(config) &&
+    config.provider === 'railway'
+  ) {
+    return config.service;
+  }
+  return name;
+};
 
 /** Name the single form gets once normalized into a source map. */
 export const DEFAULT_TRACE_SOURCE = 'default';

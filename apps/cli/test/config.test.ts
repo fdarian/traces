@@ -5,7 +5,7 @@ import {
   decodeConfig,
   defaultConfigPath,
   hasLogProvider,
-  otelServiceName,
+  queriedServiceName,
   readConfig,
   traceSourceName,
   traceSources,
@@ -554,17 +554,38 @@ describe('config decode: otelService and trace-only services', () => {
     }
   });
 
-  test('otelService defaults to the service key', () => {
-    expect(otelServiceName('web', { provider: 'vercel', project: 'p' })).toBe(
-      'web',
-    );
+  test('the queried service name defaults to the service key', () => {
     expect(
-      otelServiceName('web', {
-        provider: 'vercel',
-        project: 'p',
-        otelService: 'app-web',
-      }),
+      queriedServiceName('web', { provider: 'vercel', project: 'p' }, 'jaeger'),
+    ).toBe('web');
+    expect(
+      queriedServiceName(
+        'web',
+        { provider: 'vercel', project: 'p', otelService: 'app-web' },
+        'jaeger',
+      ),
     ).toBe('app-web');
+  });
+
+  test('a Railway service on a Railway source is queried by its Railway service name', () => {
+    const railway = {
+      provider: 'railway',
+      project: 'p',
+      service: 'web-api',
+    } as const;
+    expect(queriedServiceName('web', railway, 'railway')).toBe('web-api');
+    expect(
+      queriedServiceName('web', { ...railway, otelService: 'x' }, 'railway'),
+    ).toBe('x');
+    expect(queriedServiceName('web', railway, 'jaeger')).toBe('web');
+    expect(queriedServiceName('web', railway, undefined)).toBe('web');
+    expect(
+      queriedServiceName(
+        'web',
+        { provider: 'vercel', project: 'p' },
+        'railway',
+      ),
+    ).toBe('web');
   });
 
   test('rejects a trace-only entry that carries provider fields or is empty', async () => {

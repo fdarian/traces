@@ -24,7 +24,7 @@ import {
   type HeaderValue,
   hasLogProvider,
   type LogServiceConfig,
-  otelServiceName,
+  queriedServiceName,
   railwayEnvironmentFor,
   type TraceSourceConfig,
   traceSourceName,
@@ -190,8 +190,9 @@ export const servicesCommand = Command.make(
     Effect.gen(function* () {
       const resolved = yield* resolveProject(args);
       const mode = outputMode(args.json);
+      const declaredSources = traceSources(resolved.project.tracing);
       const tracing = yield* Effect.forEach(
-        Object.entries(traceSources(resolved.project.tracing)),
+        Object.entries(declaredSources),
         ([name, config]) => tracingStatus(resolved, name, config, args.env),
         { concurrency: 'unbounded' },
       );
@@ -214,14 +215,19 @@ export const servicesCommand = Command.make(
       }> = [];
       for (const [service, ref] of Object.entries(resolved.project.services)) {
         const sourceName = traceSourceName(resolved.project.tracing, ref);
-        const found = inSource(sourceName, otelServiceName(service, ref));
+        const sourceProvider =
+          sourceName === undefined
+            ? undefined
+            : declaredSources[sourceName]?.provider;
+        const queried = queriedServiceName(service, ref, sourceProvider);
+        const found = inSource(sourceName, queried);
         const entry: ServiceEntry = {
           service,
           ...(hasLogProvider(ref) ? { provider: ref.provider } : {}),
           ref,
           ...(tracing.length === 0 && ref.otelService === undefined
             ? {}
-            : { otelService: otelServiceName(service, ref) }),
+            : { otelService: queried }),
           ...(sourceName === undefined ? {} : { traceSource: sourceName }),
           ...(found === undefined ? {} : { otelInSource: found }),
         };

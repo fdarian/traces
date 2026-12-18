@@ -40,7 +40,7 @@ Lookup order:
   - Without `railway.auth` a Railway service exits 3 with a hint listing both.
 - `{"keychain": "<name>"}` refs read `~/.config/traces/secrets.json` (`$XDG_CONFIG_HOME/traces/secrets.json`, mode 0600) first, then the OS keychain. The file is written only by `traces secret set <name> --insecure-storage`, plain text: the way to run over SSH or headless, where the keychain cannot prompt. The same config works on both.
 - Vercel auth: `VERCEL_TOKEN` or the token the `vercel login` CLI stored.
-- `otelService` (optional, any service entry) is the service name its trace source knows it by; it defaults to the service key. An entry with only `{"otelService": "x-data"}` is trace-only: logs, deploys and the log side of errors skip it (naming one there exits 2); the trace side of errors takes it.
+- `otelService` (optional, any service entry) is the service name its trace source knows it by; it defaults to the service key, or to the Railway `service` name for a Railway service read from a Railway trace source. An entry with only `{"otelService": "x-data"}` is trace-only: logs, deploys and the log side of errors skip it (naming one there exits 2); the trace side of errors takes it.
 
 - `tracing` (optional, any service entry) names the trace source the service reads. Required once the project declares more than one source; leave it out otherwise.
 

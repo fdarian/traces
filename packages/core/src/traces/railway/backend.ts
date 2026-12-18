@@ -73,6 +73,12 @@ const HTTP_FAILURE_HINT =
 const RATE_LIMIT_HINT =
   'Railway rate-limits RailQL per workspace (300 queries a minute); wait a minute and retry, or narrow --since so fewer traces are read';
 
+const UNKNOWN_SERVICE_HINT =
+  'the service name is not a Railway service name in this environment; `traces services` lists the names (set "otelService" on the service entry to use another)';
+
+/** RailQL answers a filter on a service it does not know with an error, where Jaeger answers with nothing. */
+const UNKNOWN_SERVICE = /No service named/;
+
 const HTTP_FAILURE = /^[^:]+: HTTP (\d{3}): ([\s\S]*)$/;
 
 const toBackendError =
@@ -94,6 +100,20 @@ const toBackendError =
             : null;
         const status = match?.[1];
         const detail = match?.[2];
+        if (
+          error.cause instanceof Error &&
+          UNKNOWN_SERVICE.test(error.cause.message)
+        ) {
+          return new TraceBackendBadResponse({
+            cause: error.cause,
+            status: 400,
+            body: (detail ?? error.cause.message)
+              .replace(/\s+/g, ' ')
+              .trim()
+              .slice(0, 120),
+            hint: UNKNOWN_SERVICE_HINT,
+          });
+        }
         if (status === undefined || detail === undefined) {
           return new TraceBackendUnreachable({ cause: error.cause });
         }
@@ -124,23 +144,6 @@ const badRequest = (message: string): TraceBackendBadResponse =>
     status: 400,
     body: message,
   });
-
-/** RailQL answers a filter on a service it does not know with an error, where Jaeger answers with nothing. */
-const isUnknownService = (error: RailwayFailure): boolean =>
-  error._tag === 'ProviderRequestError' &&
-  error.cause instanceof Error &&
-  /No service named/.test(error.cause.message);
-
-const emptyWhenServiceUnknown =
-  <A>(empty: A) =>
-  (
-    effect: Effect.Effect<A, RailwayFailure>,
-  ): Effect.Effect<A, RailwayFailure> =>
-    effect.pipe(
-      Effect.catchTag('ProviderRequestError', (error) =>
-        isUnknownService(error) ? Effect.succeed(empty) : error,
-      ),
-    );
 
 interface RowsRequest<A> {
   readonly operation: string;
@@ -345,7 +348,7 @@ export const makeRailwayTraceBackend = (
         knownStarts.set(row.trace_id, railwayTimestampMs(row.started_at));
       }
       return rows;
-    }).pipe(emptyWhenServiceUnknown<ReadonlyArray<TraceListRow>>([]));
+    });
 
   const earliestStart = (rows: ReadonlyArray<TraceListRow>): string =>
     new Date(
@@ -544,7 +547,6 @@ export const makeRailwayTraceBackend = (
     ),
     listOperations: (service) =>
       fetchSeriesLabels('railqlOperations', operationsQuery(service)).pipe(
-        emptyWhenServiceUnknown<ReadonlyArray<string>>([]),
         Effect.mapError(toBackendError(environmentId)),
       ),
     searchTraces: searchTracesWith(true),

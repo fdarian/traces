@@ -102,7 +102,11 @@ const writeStore = (traces: ReadonlyArray<unknown>) => {
   writeFileSync(log, '');
 };
 
-const configWith = (tracing: unknown, auth: unknown = 'cli') => {
+const configWith = (
+  tracing: unknown,
+  auth: unknown = 'cli',
+  services: unknown = { web: { otelService: 'acme-web', tracing: 'rw' } },
+) => {
   const path = join(dir, `config-${Math.random().toString(36).slice(2)}.json`);
   writeFileSync(
     path,
@@ -112,9 +116,7 @@ const configWith = (tracing: unknown, auth: unknown = 'cli') => {
           matcher: { type: 'git', repo: 'acme/app' },
           railway: { auth },
           tracing,
-          services: {
-            web: { otelService: 'acme-web', tracing: 'rw' },
-          },
+          services,
         },
       },
     }),
@@ -196,6 +198,40 @@ describe('a Railway trace source', () => {
       true,
     );
     expect(queriesSent()[0]).toContain('service=acme-web');
+  });
+
+  test('a Railway service is queried by its Railway service name, not its config key', async () => {
+    writeStore([railwayTrace('1'.repeat(32), '2026-10-15 12:00:00.000')]);
+    const config = configWith({ rw: RAILWAY_SOURCE }, 'cli', {
+      web: {
+        provider: 'railway',
+        project: 'proj-1',
+        service: 'acme-web',
+        tracing: 'rw',
+      },
+    });
+    const spans = await run(
+      'spans',
+      [
+        'web',
+        '--since',
+        '2026-10-01T00:00:00Z',
+        '--until',
+        '2026-10-30T00:00:00Z',
+        '--json',
+      ],
+      config,
+    );
+    expect(spans.code).toBe(0);
+    expect(spans.rows.map((row) => row.traceId)).toEqual(['1'.repeat(32)]);
+    expect(queriesSent()[0]).toContain('service=acme-web');
+
+    const services = await run('services', ['--json'], config);
+    const document = JSON.parse(services.stdout) as {
+      services: ReadonlyArray<Record<string, unknown>>;
+    };
+    expect(document.services[0]?.otelService).toBe('acme-web');
+    expect(document.services[0]?.otelInSource).toBe(true);
   });
 
   test('--env picks the environment the way it does for a Railway service', async () => {

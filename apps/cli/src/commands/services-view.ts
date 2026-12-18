@@ -3,7 +3,7 @@ import type { AuthStatus } from '#/auth-status.ts';
 import {
   hasLogProvider,
   type LogServiceConfig,
-  otelServiceName,
+  queriedServiceName,
   railwayEnvironmentOf,
   type ServiceConfig,
   type TraceSourceConfig,
@@ -295,6 +295,12 @@ const railwayProjectOf = (ref: LogServiceConfig, terminal: boolean): string => {
   return terminal ? ref.project.slice(0, PROJECT_ID_PREFIX) : ref.project;
 };
 
+const providerOfSource = (
+  view: ServicesView,
+  sourceName: string | undefined,
+): TraceSourceConfig['provider'] | undefined =>
+  view.tracing.find((source) => source.name === sourceName)?.provider;
+
 const servicesSection = (
   view: ServicesView,
   style: Style,
@@ -361,7 +367,11 @@ const servicesSection = (
         ? undefined
         : reportedBy.get(record.traceSource);
     if (reported === undefined) return undefined;
-    const otel = otelServiceName(record.service, record.ref);
+    const otel = queriedServiceName(
+      record.service,
+      record.ref,
+      providerOfSource(view, record.traceSource),
+    );
     if (!reported.includes(otel)) {
       const text = '– no spans';
       return cell(text, style.dim(text));
@@ -500,7 +510,7 @@ const traceSourceLine = (
     const mapped = new Set(
       view.services.flatMap((record) =>
         record.traceSource === tracing.name
-          ? [otelServiceName(record.service, record.ref)]
+          ? [queriedServiceName(record.service, record.ref, tracing.provider)]
           : [],
       ),
     );
