@@ -78,7 +78,7 @@ const setCommand = Command.make('set', setOptions, (args) =>
       description: 'from stdin',
     },
     {
-      command: 'traces secret set mockingbird.railway --insecure-storage',
+      command: 'traces secret set acme.railway --insecure-storage',
       description: 'for SSH or headless machines',
     },
   ]),
