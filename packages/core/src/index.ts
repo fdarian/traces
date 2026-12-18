@@ -88,6 +88,7 @@ export { pageBackwards } from './logs/paging.js';
 export { Provider } from './logs/provider.js';
 export {
   checkRailwayAccess,
+  findRailwayService,
   makeRailwayCliClient,
   makeRailwayHttpClient,
   makeRailwaySource,

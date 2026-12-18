@@ -362,19 +362,16 @@ const servicesSection = (
   };
 
   const traces = (record: ServiceEntry): Cell | undefined => {
-    const reported =
-      record.traceSource === undefined
-        ? undefined
-        : reportedBy.get(record.traceSource);
-    if (reported === undefined) return undefined;
-    const otel = queriedServiceName(
-      record.service,
-      record.ref,
-      providerOfSource(view, record.traceSource),
-    );
-    if (!reported.includes(otel)) {
+    if (record.otelInSource === undefined) return undefined;
+    if (!record.otelInSource) {
       const text = '– no spans';
       return cell(text, style.dim(text));
+    }
+    const otel = record.otelService;
+    if (otel === undefined) {
+      throw new Error(
+        `service "${record.service}" is in its trace source but has no otelService`,
+      );
     }
     const alias = otel === record.service ? '' : ` ${otel}`;
     return cell(`✓${alias}`, `${style.green('✓')}${alias}`);

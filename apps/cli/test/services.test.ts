@@ -18,7 +18,7 @@ import {
   type TracingCheck,
   type TracingStatus,
 } from '#/commands/services-view.ts';
-import { hasLogProvider } from '#/config.ts';
+import { hasLogProvider, queriedServiceName } from '#/config.ts';
 import {
   type SecretFileError,
   SecretMissing,
@@ -519,7 +519,7 @@ const apiKey = {
   shadowed: false,
 } as const;
 
-/** Records without a `traceSource` read from the single source `default`. */
+/** Records without a `traceSource` read from the single source `default`; the check's verdict is filled in the way the command does. */
 const viewOf = (
   services: ReadonlyArray<ServiceEntry>,
   tracing?: TracingStatus | ReadonlyArray<TracingStatus>,
@@ -537,10 +537,25 @@ const viewOf = (
     services:
       sources.length === 0
         ? services
-        : services.map((record) => ({
-            traceSource: 'default',
-            ...record,
-          })),
+        : services.map((record) => {
+            const traceSource = record.traceSource ?? 'default';
+            const source = sources.find((entry) => entry.name === traceSource);
+            const otelService =
+              record.otelService ??
+              queriedServiceName(record.service, record.ref, source?.provider);
+            const reported =
+              source?.check.status === 'reachable'
+                ? source.check.services
+                : undefined;
+            return {
+              ...record,
+              traceSource,
+              otelService,
+              ...(reported === undefined
+                ? {}
+                : { otelInSource: reported.includes(otelService) }),
+            };
+          }),
     providers,
     warnings: [],
   };

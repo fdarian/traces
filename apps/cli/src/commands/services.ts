@@ -1,5 +1,9 @@
 import { homedir } from 'node:os';
-import { TraceBackendUnauthorized } from '@traces/core';
+import {
+  findRailwayService,
+  railwayProjectLayout,
+  TraceBackendUnauthorized,
+} from '@traces/core';
 import { Cause, Config, Console, Effect, Option } from 'effect';
 import { Command } from 'effect/cli';
 import {
@@ -25,6 +29,7 @@ import {
   hasLogProvider,
   type LogServiceConfig,
   queriedServiceName,
+  type RailwayServiceConfig,
   railwayEnvironmentFor,
   type TraceSourceConfig,
   traceSourceName,
@@ -183,6 +188,37 @@ const tracingStatus = (
   );
 };
 
+const fetchRailwayServices = (
+  railwayClient: RailwayClientEffect,
+  project: string,
+) =>
+  railwayClient.pipe(
+    Effect.flatMap((client) => railwayProjectLayout(client, project)),
+    Effect.map((layout) => layout.services),
+    Effect.result,
+  );
+
+type RailwayServices = Effect.Success<ReturnType<typeof fetchRailwayServices>>;
+
+/** One project read per Railway project; a failed read stays a result so the verdict for its services is unknown rather than guessed. */
+const railwayServicesReader = (railwayClient: RailwayClientEffect) => {
+  const reads = new Map<string, RailwayServices>();
+  return (project: string) =>
+    Effect.gen(function* () {
+      const known = reads.get(project);
+      if (known !== undefined) return known;
+      const read = yield* fetchRailwayServices(railwayClient, project);
+      reads.set(project, read);
+      return read;
+    });
+};
+
+/** The service name a Railway trace source files `ref`'s spans under: `config.service` may be an id, the source lists names. */
+const listedRailwayName = (ref: RailwayServiceConfig, read: RailwayServices) =>
+  read._tag === 'Success'
+    ? (findRailwayService(read.success, ref.service)?.name ?? ref.service)
+    : undefined;
+
 export const servicesOptions = { ...globalOptions };
 
 export const servicesCommand = Command.make(
@@ -194,6 +230,7 @@ export const servicesCommand = Command.make(
       const mode = outputMode(args.json);
       const declaredSources = traceSources(resolved.project.tracing);
       const railwayClient = yield* shareRailwayClient(resolved);
+      const readRailwayServices = railwayServicesReader(railwayClient);
       // Built one after another: building may read the keychain.
       const tracing = yield* Effect.forEach(
         Object.entries(declaredSources),
@@ -223,15 +260,31 @@ export const servicesCommand = Command.make(
           sourceName === undefined
             ? undefined
             : declaredSources[sourceName]?.provider;
-        const queried = queriedServiceName(service, ref, sourceProvider);
-        const found = inSource(sourceName, queried);
+        const configured = queriedServiceName(service, ref, sourceProvider);
+        const railwayRef =
+          hasLogProvider(ref) && ref.provider === 'railway' ? ref : undefined;
+        // A Railway trace source lists service names while `service` may be an id (its `service=` filter takes either), so a name the source lacks is retried as the name behind that id.
+        const listedName =
+          railwayRef !== undefined &&
+          sourceProvider === 'railway' &&
+          ref.otelService === undefined &&
+          inSource(sourceName, configured) === false
+            ? listedRailwayName(
+                railwayRef,
+                yield* readRailwayServices(railwayRef.project),
+              )
+            : configured;
+        const found =
+          listedName === undefined
+            ? undefined
+            : inSource(sourceName, listedName);
         const entry: ServiceEntry = {
           service,
           ...(hasLogProvider(ref) ? { provider: ref.provider } : {}),
           ref,
           ...(tracing.length === 0 && ref.otelService === undefined
             ? {}
-            : { otelService: queried }),
+            : { otelService: listedName ?? configured }),
           ...(sourceName === undefined ? {} : { traceSource: sourceName }),
           ...(found === undefined ? {} : { otelInSource: found }),
         };

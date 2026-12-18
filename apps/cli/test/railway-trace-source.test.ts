@@ -234,6 +234,42 @@ describe('a Railway trace source', () => {
     expect(document.services[0]?.otelInSource).toBe(true);
   });
 
+  test('a Railway service configured by id is judged by the name behind that id', async () => {
+    writeStore([railwayTrace('1'.repeat(32), '2026-10-15 12:00:00.000')]);
+    const config = configWith({ rw: RAILWAY_SOURCE }, 'cli', {
+      web: {
+        provider: 'railway',
+        project: 'proj-1',
+        service: WEB.id,
+        tracing: 'rw',
+      },
+      ghost: {
+        provider: 'railway',
+        project: 'proj-1',
+        service: 'svc-gone',
+        tracing: 'rw',
+      },
+    });
+    const services = await run('services', ['--json'], config);
+    const document = JSON.parse(services.stdout) as {
+      services: ReadonlyArray<Record<string, unknown>>;
+    };
+    expect(document.services[0]).toMatchObject({
+      service: 'web',
+      otelService: WEB.name,
+      otelInSource: true,
+    });
+    expect(document.services[1]).toMatchObject({
+      service: 'ghost',
+      otelService: 'svc-gone',
+      otelInSource: false,
+    });
+
+    const text = await run('services', [], config);
+    expect(text.stdout).toContain('✓');
+    expect(text.stdout).toContain('– no spans');
+  });
+
   test('--env picks the environment the way it does for a Railway service', async () => {
     writeStore([railwayTrace('1'.repeat(32), '2026-10-15 12:00:00.000')]);
     const result = await run(

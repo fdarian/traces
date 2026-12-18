@@ -57,6 +57,16 @@ const findByIdOrName = (
   edges.find((edge) => edge.node.id === reference) ??
   edges.find((edge) => edge.node.name === reference);
 
+/** The listed service a reference (id or name) points at; the lookup `makeRailwaySource` uses. */
+export const findRailwayService = (
+  services: ReadonlyArray<NamedEdge['node']>,
+  reference: string,
+) =>
+  findByIdOrName(
+    services.map((node) => ({ node })),
+    reference,
+  )?.node;
+
 const describeNamed = (edges: ReadonlyArray<NamedEdge>): string =>
   edges.map((edge) => `${edge.node.name} (${edge.node.id})`).join(', ');
 

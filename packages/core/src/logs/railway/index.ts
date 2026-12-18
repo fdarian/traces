@@ -9,6 +9,7 @@ export {
   mapRailwayStatus,
 } from './normalize.js';
 export {
+  findRailwayService,
   makeRailwaySource,
   RAILWAY_RETENTION_NOTE,
   resolveRailwayEnvironmentId,
