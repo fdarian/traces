@@ -53,6 +53,8 @@ const MS_PER_DAY = 86_400_000;
 const BATCH_CONCURRENCY = 3;
 /** RailQL allows 16 concurrent queries per workspace, shared with every other command and backend. */
 const MAX_IN_FLIGHT_QUERIES = 4;
+/** A known trace start is widened by this much: spans may begin a little before the `started_at` the trace list reports. */
+const START_MARGIN_MS = 60_000;
 
 const UNAUTHORIZED_HINT =
   'RailQL needs a Railway account or workspace token: project tokens are rejected. A wrong environment id also answers "Not Authorized", so check the environment too';
@@ -181,6 +183,8 @@ export const makeRailwayTraceBackend = (
   environmentId: string,
 ): TraceBackend => {
   const queryPermits = Semaphore.makeUnsafe(MAX_IN_FLIGHT_QUERIES);
+  /** Where each trace listed by a search began; `getTrace` reads from there instead of the whole retention. */
+  const knownStarts = new Map<string, number>();
   const client: RailwayClient = {
     query: (operation, document, variables, schema) =>
       queryPermits.withPermits(1)(
@@ -328,7 +332,7 @@ export const makeRailwayTraceBackend = (
       if (limit < 1) return [];
       const window = yield* searchWindow(query);
       const filters = yield* filtersOf(query, tags);
-      return yield* fetchRows({
+      const rows = yield* fetchRows({
         operation: 'railqlTraces',
         query: tracesQuery(filters),
         start: window.start,
@@ -337,6 +341,10 @@ export const makeRailwayTraceBackend = (
         schema: TraceListRow,
         key: (row) => row.trace_id,
       });
+      for (const row of rows) {
+        knownStarts.set(row.trace_id, railwayTimestampMs(row.started_at));
+      }
+      return rows;
     }).pipe(emptyWhenServiceUnknown<ReadonlyArray<TraceListRow>>([]));
 
   const earliestStart = (rows: ReadonlyArray<TraceListRow>): string =>
@@ -450,17 +458,40 @@ export const makeRailwayTraceBackend = (
   const spansOfTraceResolver = RequestResolver.make<SpansOfTrace>((entries) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      const start = new Date(now - RETENTION_DAYS * MS_PER_DAY).toISOString();
+      const retentionStart = now - RETENTION_DAYS * MS_PER_DAY;
       const waiting = new Map<string, Array<(typeof entries)[number]>>();
       for (const entry of entries) {
         const list = waiting.get(entry.request.traceId) ?? [];
         list.push(entry);
         waiting.set(entry.request.traceId, list);
       }
+      // RailQL's rate limit is weighted by the time range a query reads (a 30 day lookback cost ~35 times a 1 hour one when measured), so traces a search found are read from where they began.
+      const ids = [...waiting.keys()];
+      const located = ids.filter((id) => knownStarts.has(id));
+      const unlocated = ids.filter((id) => !knownStarts.has(id));
+      const groups: Array<{ ids: ReadonlyArray<string>; start: number }> = [];
+      if (located.length > 0) {
+        const earliest = Math.min(
+          ...located.map((id) => knownStarts.get(id) ?? retentionStart),
+        );
+        groups.push({
+          ids: located,
+          start: Math.max(retentionStart, earliest - START_MARGIN_MS),
+        });
+      }
+      if (unlocated.length > 0) {
+        groups.push({ ids: unlocated, start: retentionStart });
+      }
+      const batches = groups.flatMap((group) =>
+        spansOfTracesQueries(group.ids).map((batch) => ({
+          ...batch,
+          start: new Date(group.start).toISOString(),
+        })),
+      );
       yield* Effect.forEach(
-        spansOfTracesQueries([...waiting.keys()]),
+        batches,
         (batch) =>
-          fetchSpans('railqlTrace', batch.query, start).pipe(
+          fetchSpans('railqlTrace', batch.query, batch.start).pipe(
             Effect.exit,
             Effect.flatMap((exit) => {
               const byTrace = new Map<string, Array<SpanRecord>>();

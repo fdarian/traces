@@ -4,6 +4,7 @@ import {
   makeRailwayTraceBackend,
   ProviderRequestError,
   type RailwayClient,
+  scanTraceErrors,
   TraceBackendBadResponse,
   TraceNotFound,
 } from '#/index.js';
@@ -129,6 +130,67 @@ describe('railway getTrace batching', () => {
         TraceBackendBadResponse,
       );
     }
+  });
+});
+
+describe('railway getTrace start of read', () => {
+  const searchWindow = {
+    service: 'acme-web',
+    startTimeMin: '2026-12-18T00:00:00.000000000Z',
+    startTimeMax: '2026-12-18T12:00:00.000000000Z',
+    limit: 100,
+  };
+
+  test('a trace a search listed is read from where it began, not from the whole retention', async () => {
+    const calls: Array<FakeCall> = [];
+    const backend = makeRailwayTraceBackend(
+      fakeRailwayClient(
+        railqlFromStore({ traces: [trace(1), trace(2)] }),
+        calls,
+      ),
+      'env-1',
+    );
+    await Effect.runPromise(backend.searchTraces(searchWindow));
+    calls.length = 0;
+    await Effect.runPromise(
+      concurrently([1, 2, 3].map((n) => backend.getTrace(id32(n)))),
+    );
+    // Trace 3 was never listed, so it is read apart, from the retention start.
+    const starts = calls.map((call) => String(call.variables.s)).sort();
+    expect(calls.length).toBe(2);
+    expect(starts[1]).toBe('2026-12-18T08:59:00.000Z');
+    expect(Date.now() - Date.parse(starts[0] ?? '')).toBeGreaterThan(
+      29 * 86_400_000,
+    );
+  });
+});
+
+describe('railway errors scan', () => {
+  test('reads the error traces in batches, not one query each', async () => {
+    const traces = Array.from({ length: 24 }, (_, index) => ({
+      ...trace(index + 1),
+      errorCount: 1,
+    }));
+    const calls: Array<FakeCall> = [];
+    const backend = makeRailwayTraceBackend(
+      fakeRailwayClient(railqlFromStore({ traces }), calls),
+      'env-1',
+    );
+    const result = await Effect.runPromise(
+      scanTraceErrors({
+        backend,
+        service: 'web',
+        otelService: 'acme-web',
+        since: new Date('2026-12-18T00:00:00Z'),
+        until: new Date('2026-12-18T12:00:00Z'),
+        maxErrorTraces: 200,
+        scanCap: 1000,
+        pageSize: 100,
+      }),
+    );
+    const traceReads = calls.filter((call) => call.operation === 'railqlTrace');
+    expect(result.errorTraces).toBe(24);
+    expect(traceReads.length).toBeLessThan(24);
   });
 });
 
