@@ -265,3 +265,259 @@ describe('spans and errors route by trace source', () => {
     expect(second.searched.length).toBeGreaterThan(0);
   });
 });
+
+const STITCH_TRACE_ID = 'c0ffee00c0ffee00c0ffee00c0ffee00';
+
+const stitchSpan = (
+  spanId: string,
+  parentSpanId: string | undefined,
+  offsetMs: number,
+  serviceName: string,
+) => ({
+  resource: {
+    attributes: [{ key: 'service.name', value: { stringValue: serviceName } }],
+  },
+  scopeSpans: [
+    {
+      spans: [
+        {
+          traceId: STITCH_TRACE_ID,
+          spanId,
+          ...(parentSpanId === undefined ? {} : { parentSpanId }),
+          name: `op-${spanId}`,
+          kind: 'SPAN_KIND_SERVER',
+          startTimeUnixNano: (
+            BASE_NANO +
+            BigInt(offsetMs) * 1_000_000n
+          ).toString(),
+          endTimeUnixNano: (
+            BASE_NANO +
+            BigInt(offsetMs + 10) * 1_000_000n
+          ).toString(),
+        },
+      ],
+    },
+  ],
+});
+
+/** Serves `resourceSpans` for the stitch trace; with `undefined`, a 404 like a Jaeger that never saw it. */
+const startTraceHolder = async (
+  resourceSpans: ReadonlyArray<unknown> | undefined,
+) => {
+  const requested: Array<string> = [];
+  const server = createServer((request, response) => {
+    requested.push(request.url ?? '');
+    if (resourceSpans === undefined) {
+      response.writeHead(404).end('not found');
+      return;
+    }
+    response
+      .writeHead(200, { 'content-type': 'application/json' })
+      .end(JSON.stringify({ result: { resourceSpans } }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  return {
+    url: `http://localhost:${(server.address() as AddressInfo).port}`,
+    requested,
+    close: () => server.close(),
+  };
+};
+
+/** A URL nothing listens on, so a request fails with a refused connection. */
+const deadUrl = async () => {
+  const holder = await startTraceHolder(undefined);
+  holder.close();
+  return holder.url;
+};
+
+// The trace is root(web) -> x2(api) -> c1(web) -> x3(api); each source holds only its own spans.
+const WEB_HALF = [
+  stitchSpan('root', undefined, 0, 'web'),
+  stitchSpan('c1', 'x2', 20, 'web'),
+];
+const API_HALF = [
+  stitchSpan('x2', 'root', 10, 'api'),
+  stitchSpan('x3', 'c1', 30, 'api'),
+];
+
+const stitchConfig = (tracing: Record<string, unknown>) => {
+  const path = join(dir, `stitch-${Math.random().toString(36).slice(2)}.json`);
+  writeFileSync(
+    path,
+    JSON.stringify({
+      projects: {
+        app: {
+          matcher: { type: 'git', repo: 'acme/app' },
+          tracing,
+          services: {
+            web: { otelService: 'web', tracing: Object.keys(tracing)[0] },
+          },
+        },
+      },
+    }),
+  );
+  return path;
+};
+
+const runTrace = async (config: string, flags: ReadonlyArray<string> = []) => {
+  const child = Bun.spawn(
+    [
+      'bun',
+      'src/main.ts',
+      'trace',
+      STITCH_TRACE_ID,
+      '--project',
+      'app',
+      '--config',
+      config,
+      '--json',
+      ...flags,
+    ],
+    { cwd: join(import.meta.dir, '..'), stdout: 'pipe', stderr: 'pipe' },
+  );
+  const [stdout, stderr, code] = await Promise.all([
+    child.stdout.text(),
+    child.stderr.text(),
+    child.exited,
+  ]);
+  const rows = stdout
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  return { rows, stderr, code };
+};
+
+const tree = (rows: ReadonlyArray<Record<string, unknown>>) =>
+  rows.map((row) => `${row.spanId}@${row.depth}:${row.service}`);
+
+describe('trace stitches every trace source', () => {
+  test('two sources each holding half of one trace print one tree with cross-source parents', async () => {
+    const main = await startTraceHolder(WEB_HALF);
+    const eu = await startTraceHolder(API_HALF);
+    const result = await runTrace(
+      stitchConfig({
+        main: { provider: 'jaeger', url: main.url },
+        eu: { provider: 'jaeger', url: eu.url },
+      }),
+    );
+    main.close();
+    eu.close();
+    expect(result.code).toBe(0);
+    expect(tree(result.rows)).toEqual([
+      'root@0:web',
+      'x2@1:api',
+      'c1@2:web',
+      'x3@3:api',
+    ]);
+    expect(result.stderr.split('\n').filter((line) => line !== '')).toEqual([
+      'main: 2 spans',
+      'eu: 2 spans',
+    ]);
+  });
+
+  test('--source narrows the read; the half left out shows as orphans and the other source is not asked', async () => {
+    const main = await startTraceHolder(WEB_HALF);
+    const eu = await startTraceHolder(API_HALF);
+    const result = await runTrace(
+      stitchConfig({
+        main: { provider: 'jaeger', url: main.url },
+        eu: { provider: 'jaeger', url: eu.url },
+      }),
+      ['--source', 'eu'],
+    );
+    main.close();
+    eu.close();
+    expect(result.code).toBe(0);
+    expect(tree(result.rows)).toEqual(['x2@0:api', 'x3@0:api']);
+    expect(main.requested).toEqual([]);
+    expect(result.stderr).toContain('eu: 2 spans');
+    expect(result.stderr).not.toContain('main:');
+  });
+
+  test('--source is repeatable and an unknown name exits 2 naming the declared sources', async () => {
+    const main = await startTraceHolder(WEB_HALF);
+    const eu = await startTraceHolder(API_HALF);
+    const config = stitchConfig({
+      main: { provider: 'jaeger', url: main.url },
+      eu: { provider: 'jaeger', url: eu.url },
+    });
+    const both = await runTrace(config, ['--source', 'eu', '--source', 'main']);
+    expect(tree(both.rows)).toHaveLength(4);
+    const unknown = await runTrace(config, ['--source', 'nope']);
+    main.close();
+    eu.close();
+    expect(unknown.code).toBe(2);
+    expect(unknown.stderr).toContain('no trace source "nope"');
+    expect(unknown.stderr).toContain('main, eu');
+  });
+
+  test('a source that is down still lets the other half print, with the failure on stderr and exit 0', async () => {
+    const main = await startTraceHolder(WEB_HALF);
+    const result = await runTrace(
+      stitchConfig({
+        main: { provider: 'jaeger', url: main.url },
+        eu: { provider: 'jaeger', url: await deadUrl() },
+      }),
+    );
+    main.close();
+    expect(result.code).toBe(0);
+    expect(tree(result.rows)).toEqual(['root@0:web', 'c1@0:web']);
+    expect(result.rows[1]?.parentSpanId).toBe('x2');
+    expect(result.stderr).toContain('main: 2 spans');
+    expect(result.stderr).toContain('eu: unreachable');
+    expect(result.stderr).toContain('error: eu:');
+  });
+
+  test('a source that never saw the trace is reported as not found', async () => {
+    const main = await startTraceHolder(WEB_HALF);
+    const staging = await startTraceHolder(undefined);
+    const result = await runTrace(
+      stitchConfig({
+        main: { provider: 'jaeger', url: main.url },
+        staging: { provider: 'jaeger', url: staging.url },
+      }),
+    );
+    main.close();
+    staging.close();
+    expect(result.code).toBe(0);
+    expect(result.stderr).toContain('staging: not found');
+    expect(result.stderr).not.toContain('error:');
+  });
+
+  test('every source missing exits 1; no spans and a source down exits with that failure', async () => {
+    const a = await startTraceHolder(undefined);
+    const b = await startTraceHolder(undefined);
+    const missing = await runTrace(
+      stitchConfig({
+        a: { provider: 'jaeger', url: a.url },
+        b: { provider: 'jaeger', url: b.url },
+      }),
+    );
+    expect(missing.code).toBe(1);
+    expect(missing.rows).toEqual([]);
+    expect(missing.stderr).toContain('not found');
+
+    const down = await runTrace(
+      stitchConfig({
+        a: { provider: 'jaeger', url: a.url },
+        b: { provider: 'jaeger', url: await deadUrl() },
+      }),
+    );
+    a.close();
+    b.close();
+    expect(down.code).toBe(1);
+    expect(down.rows).toEqual([]);
+    expect(down.stderr).toContain('error:');
+    expect(down.stderr).not.toContain('not found');
+  });
+
+  test('a project with one source prints no per-source lines', async () => {
+    const main = await startTraceHolder(WEB_HALF);
+    const result = await runTrace(
+      stitchConfig({ main: { provider: 'jaeger', url: main.url } }),
+    );
+    main.close();
+    expect(result.code).toBe(0);
+    expect(result.stderr).toBe('');
+  });
+});
