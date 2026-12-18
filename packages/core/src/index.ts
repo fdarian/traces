@@ -162,3 +162,10 @@ export {
 } from './traces/paging.js';
 export type { SpanKind } from './traces/span-rows.js';
 export { normalizeSpanKind, SpanRow, toSpanRows } from './traces/span-rows.js';
+export type {
+  StitchedTrace,
+  StitchFailure,
+  StitchOutcome,
+  StitchSource,
+} from './traces/stitch.js';
+export { stitchTrace } from './traces/stitch.js';
