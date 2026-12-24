@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { closeSync, openSync } from 'node:fs';
+import { closeSync, existsSync, openSync } from 'node:fs';
 import { constants } from 'node:os';
 import { Effect } from 'effect';
 import { UsageError } from '#/errors.ts';
@@ -7,11 +7,23 @@ import { UsageError } from '#/errors.ts';
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGQUIT'] as const;
 const KILL_AFTER_MS = 2000;
 
-export const commandNotFound = (command: string) =>
+const commandNotFound = (command: string) =>
   new UsageError({
     message: `command not found: ${command}`,
     hint: 'what follows `--` is run directly, not by a shell; for pipes use `-- sh -c "..."`',
   });
+
+const notRunnable = (command: string, code?: string) =>
+  new UsageError({
+    message: `cannot run ${command}${code === undefined ? '' : ` (${code})`}`,
+    hint: 'check that it is an executable file',
+  });
+
+/** For a command `Bun.which` does not find: a path can exist and still not be one. */
+export const unresolvedCommand = (command: string) =>
+  command.includes('/') && existsSync(command)
+    ? notRunnable(command)
+    : commandNotFound(command);
 
 /** Opening `/dev/tty` works only with one, however stdin, stdout and stderr are redirected. */
 const hasControllingTerminal = () => {
@@ -74,11 +86,9 @@ const stop = (child: ChildProcess) =>
 const cannotRun = (command: string, error: unknown) => {
   const code =
     error instanceof Error && 'code' in error ? String(error.code) : undefined;
-  if (code === 'ENOENT') return commandNotFound(command);
-  return new UsageError({
-    message: `cannot run ${command}${code === undefined ? '' : ` (${code})`}`,
-    hint: 'check that it is an executable file',
-  });
+  return code === 'ENOENT'
+    ? commandNotFound(command)
+    : notRunnable(command, code);
 };
 
 const exitCodeOf = (command: string, child: ChildProcess) =>

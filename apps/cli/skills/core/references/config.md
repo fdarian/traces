@@ -2,7 +2,7 @@
 
 Lookup order:
 
-1. `--config <path>`
+1. `--config <path>`: a file in the [global config](#global-config) format (with `projects`), not a `traces.json`
 2. `traces.json` at the git root, found walking up from the cwd (outside a git repo, only the cwd is checked). `traces init` writes it.
 3. `~/.config/traces/config.json` (`$XDG_CONFIG_HOME/traces/config.json`)
 
@@ -64,7 +64,7 @@ Optional `databases`, next to `services` in `traces.json` or in a project of the
 
 - `engine` is `postgres` and `provider` is `railway`; both are required. `service` and `environment` accept a name or an id; `environment` defaults to `production`.
 - Auth is the project's `railway.auth`.
-- The URL comes from the `READONLY_DATABASE_URL` variable of that Railway service, never from `DATABASE_URL`. Without it `connect` fails (exit 3). Create a read-only role in the database, then set the variable to `postgresql://<user>:<password>@${{RAILWAY_PRIVATE_DOMAIN}}:5432/<database>`: it has to point at the service's own private domain.
+- The URL comes from the `READONLY_DATABASE_URL` variable of that Railway service, never from `DATABASE_URL`. Without it `connect` fails (exit 3). Create a read-only role in the database, then set the variable to `postgresql://<user>:<password>@${{RAILWAY_PRIVATE_DOMAIN}}:5432/<database>`: it has to point at the service's own private domain. Percent-encode any `/`, `?`, `#` or `%` in the user or password (`%2F`, `%3F`, `%23`, `%25`).
 - Opening the tunnel needs OpenSSH and an SSH key registered with Railway (`railway ssh keys add`), whatever `railway.auth` is.
 
 ## Repo traces.json
