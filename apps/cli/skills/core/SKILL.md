@@ -1,11 +1,11 @@
 ---
 name: core
-description: Read logs, deployments, traces and errors of a deployed service (Vercel, Railway, Jaeger) with the traces CLI. Use when debugging production or preview behaviour, checking whether a fix deployed, or finding what is failing and why.
+description: Read logs, deployments, traces and errors of a deployed service (Vercel, Railway, Jaeger) with the traces CLI, and query its Railway Postgres read-only. Use when debugging production or preview behaviour, checking whether a fix deployed, finding what is failing and why, or looking at the data behind it.
 ---
 
 # traces
 
-Read logs, deployments and traces from Vercel, Railway and Jaeger through one CLI. stdout carries records as compact text, the same layout piped or on a terminal; `--json` switches to JSON (one object per line); notes, hints and pagination go to stderr.
+Read logs, deployments and traces from Vercel, Railway and Jaeger through one CLI, and tunnel to a Railway Postgres as its read-only user. stdout carries records as compact text, the same layout piped or on a terminal; `--json` switches to JSON (one object per line); notes, hints and pagination go to stderr.
 
 Flags and examples: `traces <command> --help`. Deeper topics are listed under References at the end.
 
@@ -26,6 +26,7 @@ Global flags (not on `init` or `secret`; `skills` takes only `--json`): `--proje
 | `traces errors [service]` | error logs and error spans grouped by fingerprint, most frequent first |
 | `traces spans [service]` | search traces of a service in its trace source, oldest to newest |
 | `traces trace <traceId>` | show one trace as a span tree, merged across the project's trace sources (`--source <name>` narrows) |
+| `traces connect postgres [name]` | tunnel to a configured Railway Postgres as its read-only user: print the URL and hold, or run `-- <command>` through it |
 | `traces secret set\|delete <name>` | store or remove a secret (tracing headers, the Railway token); `--insecure-storage` for SSH or headless |
 
 ## Recipes
@@ -44,6 +45,7 @@ Global flags (not on `init` or `secret`; `skills` takes only `--json`): `--proje
 | what happened at 14:05 | `traces logs api --since 2026-10-12T14:00:00Z --until 2026-10-12T14:10:00Z` |
 | one bad deployment | `traces deploys api`, then `traces logs api --deploy <id> --level error` |
 | older than this page | run the command from the `more:` line |
+| query the database | `traces connect postgres -- psql -c "select 1"` (databases come from `databases` in the config; add the name when there are several) |
 | preview or staging | `traces logs web --env preview` / `traces logs api --env staging` |
 
 ## References

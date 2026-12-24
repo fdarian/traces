@@ -188,3 +188,32 @@ no records on stdout. stderr confirms what was stored or deleted.
 - There is no `list`: the keychain cannot be enumerated. `traces services` shows present or missing for every secret the config references.
 - A command with a missing secret exits 3 and prints the `traces secret set <name>` to run.
 - Takes no global flags.
+
+## traces connect postgres
+
+Open a tunnel to a database from `databases` in the config (see [config](config.md)), always as the read-only user.
+
+Usage: `traces connect postgres [name] [flags]` or `traces connect postgres [name] [flags] -- <command> [args...]`
+
+`name` may be omitted when exactly one database is configured. Flags: `--port <n>` (local port, default a free one), `--identity <path>` (SSH key; a `.pub` file selects that key from the agent), plus the global flags; `--env` overrides the entry's environment.
+
+Examples:
+
+```
+traces connect postgres main
+traces connect postgres main -- psql
+traces connect postgres -- psql -c "select 1"
+```
+
+### Output
+
+Without `--`: once the tunnel is open, stdout gets the connection URL (`127.0.0.1`, password included); with `--json` one object {name, engine, environment, url, host, port, user, database}. Then it holds the tunnel until Ctrl-C (exit 130). It never exits by itself, so agents should use the `--` form.
+
+With `-- <command>`: stdin, stdout and stderr are the command's, and traces prints nothing but errors. `--json` before `--` is a usage error.
+
+### Notes
+
+- Everything after the first `--` is the command and its arguments, unchanged. It is run directly, not by a shell: use `-- sh -c "..."` for pipes or `$DATABASE_URL`.
+- The command gets your environment plus `DATABASE_URL`, `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` and, when the URL has `sslmode`, `PGSSLMODE`. Inherited `PGHOSTADDR`, `PGSERVICE` and `PGSSLMODE` are removed, so plain `psql` connects through the tunnel. Any other parameter of the URL, such as `options`, is only in `DATABASE_URL`.
+- The exit code is the command's (128 + the signal number when a signal ended it). The tunnel closes when it exits. If the tunnel drops first, the command is stopped and traces exits 1. Only the command itself is stopped, not processes it started.
+- A command that is not found exits 2 before anything connects.

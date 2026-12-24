@@ -49,6 +49,9 @@ export const findRepoConfig = (cwd: string) =>
           config.value.name ??
           basename(Option.getOrElse(root, () => directory)),
         project: {
+          ...(config.value.databases === undefined
+            ? {}
+            : { databases: config.value.databases }),
           ...(config.value.tracing === undefined
             ? {}
             : { tracing: config.value.tracing }),

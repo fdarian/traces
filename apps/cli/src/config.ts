@@ -113,7 +113,17 @@ const Matcher = Schema.Union([
   Schema.Struct({ type: Schema.Literal('git'), repo: NonEmpty }),
 ]);
 
+/** `traces connect` only; a separate map so that log and trace commands never see a database. */
+const DatabaseConfig = Schema.Struct({
+  engine: Schema.Literal('postgres'),
+  provider: Schema.Literal('railway'),
+  project: NonEmpty,
+  service: NonEmpty,
+  environment: Schema.optional(NonEmpty),
+});
+
 const projectFields = {
+  databases: Schema.optional(Schema.Record(Identifier, DatabaseConfig)),
   tracing: Schema.optional(TracingConfig),
   /** Optional at decode time: it is required only when a Railway service is actually used. */
   railway: Schema.optional(Schema.Struct({ auth: RailwayAuth })),
@@ -189,6 +199,7 @@ export type ProjectConfig = typeof ProjectConfig.Type;
 export type ProjectSettings = typeof ProjectSettings.Type;
 export type RepoConfig = typeof RepoConfigSchema.Type;
 export type ServiceConfig = typeof ServiceConfig.Type;
+export type DatabaseConfig = typeof DatabaseConfig.Type;
 export type TraceSourceConfig = typeof TraceSource.Type;
 export type JaegerSourceConfig = typeof JaegerSource.Type;
 export type RailwayTraceSourceConfig = typeof RailwayTraceSource.Type;

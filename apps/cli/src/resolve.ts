@@ -186,6 +186,46 @@ export const selectService = (
   );
 };
 
+const DATABASE_EXAMPLE =
+  '"databases": {"main": {"engine": "postgres", "provider": "railway", "project": "<railway-project-id>", "service": "<database-service>"}}';
+
+export const selectDatabase = (
+  resolved: ResolvedProject,
+  requested: Option.Option<string>,
+) => {
+  const databases = resolved.project.databases ?? {};
+  const names = Object.keys(databases);
+  if (names.length === 0) {
+    return Effect.fail(
+      new UsageError({
+        message: `project "${resolved.projectName}" has no databases configured`,
+        hint: `add to ${resolved.configSource === 'repo' ? 'the top level of' : 'the project in'} ${resolved.configPath}: ${DATABASE_EXAMPLE}; see \`traces skills get core --file references/config.md\``,
+      }),
+    );
+  }
+  const available = `available databases in "${resolved.projectName}": ${names.join(', ')}`;
+  const name = Option.getOrElse(requested, () =>
+    names.length === 1 ? names[0] : undefined,
+  );
+  if (name === undefined) {
+    return Effect.fail(
+      new UsageError({
+        message: `project "${resolved.projectName}" has ${names.length} databases; pick one`,
+        hint: available,
+      }),
+    );
+  }
+  const config = Object.hasOwn(databases, name) ? databases[name] : undefined;
+  return config === undefined
+    ? Effect.fail(
+        new UsageError({
+          message: `no database named "${name}" in project "${resolved.projectName}"`,
+          hint: available,
+        }),
+      )
+    : Effect.succeed({ name, config });
+};
+
 const railwayServices = (resolved: ResolvedProject) =>
   Object.values(resolved.project.services).filter(
     (config): config is RailwayServiceConfig =>
@@ -372,17 +412,23 @@ export const buildTarget = (
   });
 };
 
-export const missingRailwayAuth = (resolved: ResolvedProject) =>
+export const missingRailwayAuth = (
+  resolved: ResolvedProject,
+  uses: 'Railway services' | 'Railway databases' = 'Railway services',
+) =>
   new ProviderAuthError({
     provider: 'railway',
-    hint: `project "${resolved.projectName}" has Railway services but no railway.auth; either add "railway": { "auth": { "keychain": "${resolved.projectName}.railway" } } to the project config and run traces secret set ${resolved.projectName}.railway (a token; recommended for agents), or add "railway": { "auth": "cli" } to use the logged-in railway CLI`,
+    hint: `project "${resolved.projectName}" has ${uses} but no railway.auth; either add "railway": { "auth": { "keychain": "${resolved.projectName}.railway" } } to the project config and run traces secret set ${resolved.projectName}.railway (a token; recommended for agents), or add "railway": { "auth": "cli" } to use the logged-in railway CLI`,
   });
 
 /** The one place that picks the transport: a token goes over HTTP, `cli` shells out to `railway`. */
-export const resolveRailwayClient = (resolved: ResolvedProject) =>
+export const resolveRailwayClient = (
+  resolved: ResolvedProject,
+  uses?: Parameters<typeof missingRailwayAuth>[1],
+) =>
   Effect.gen(function* () {
     const auth = resolved.project.railway?.auth;
-    if (auth === undefined) return yield* missingRailwayAuth(resolved);
+    if (auth === undefined) return yield* missingRailwayAuth(resolved, uses);
     if (auth === 'cli') return yield* makeRailwayCliClient;
     return yield* makeRailwayHttpClient(
       Redacted.make(yield* resolveSecretRef(auth)),

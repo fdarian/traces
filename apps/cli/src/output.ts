@@ -1,8 +1,11 @@
 import {
+  ConnectionUrlError,
   type Deployment,
   firstLine,
   InvalidCursor,
+  LocalPortUnavailableError,
   type LogRecord,
+  NoReadOnlyUserError,
   NoReadyDeployment,
   type Provider,
   ProviderAuthError,
@@ -16,6 +19,9 @@ import {
   TraceBackendUnreachable,
   TraceNotFound,
   type TraceRow,
+  TunnelExitedError,
+  TunnelNotReadyError,
+  TunnelSpawnError,
 } from '@traces/core';
 import {
   Cause,
@@ -308,6 +314,9 @@ const badResponseHint = (error: TraceBackendBadResponse): string => {
     : 'the URL may not point at the trace backend (Jaeger v2 serves /api/v3)';
 };
 
+const READ_ONLY_URL_EXAMPLE =
+  'postgresql://<read-only user>:<password>@${{RAILWAY_PRIVATE_DOMAIN}}:5432/<database>';
+
 /** `unknown` because the CLI framework's own failures also land here. */
 export const renderError = (error: unknown): RenderedError => {
   if (CliError.isCliError(error)) return renderCliError(error);
@@ -455,6 +464,50 @@ export const renderError = (error: unknown): RenderedError => {
     return {
       message: `trace ${error.traceId} not found`,
       hint: 'a trace backend keeps traces only as long as its storage backend does (in-memory Jaeger drops them on restart), so an old trace may have expired. Check it is the full traceId and that the trace source points at the backend that received it',
+      code: EXIT_CODES.runtime,
+    };
+  }
+  if (error instanceof NoReadOnlyUserError) {
+    return {
+      message: error.message,
+      hint: `create a read-only Postgres role and set READONLY_DATABASE_URL on that service to ${READ_ONLY_URL_EXAMPLE}; the read-write URL is never used`,
+      code: EXIT_CODES.auth,
+    };
+  }
+  if (error instanceof ConnectionUrlError) {
+    return {
+      message: error.message,
+      hint: `set it to ${READ_ONLY_URL_EXAMPLE}`,
+      code: EXIT_CODES.runtime,
+    };
+  }
+  if (error instanceof LocalPortUnavailableError) {
+    return {
+      message: error.message,
+      hint: 'drop --port to use any free port',
+      code: EXIT_CODES.usage,
+    };
+  }
+  if (error instanceof TunnelSpawnError) {
+    return {
+      message: error.message,
+      hint: 'install the OpenSSH client',
+      code: EXIT_CODES.auth,
+    };
+  }
+  if (error instanceof TunnelNotReadyError) {
+    return {
+      message: error.message,
+      hint: 'if your SSH agent asks to approve the key, approve it and retry',
+      code: EXIT_CODES.runtime,
+    };
+  }
+  if (error instanceof TunnelExitedError) {
+    return {
+      message: error.message,
+      hint: error.opened
+        ? 'run the command again'
+        : "ssh's own message is above; tunnels need an SSH key registered with Railway, whatever `railway.auth` is",
       code: EXIT_CODES.runtime,
     };
   }

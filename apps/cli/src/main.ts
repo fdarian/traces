@@ -10,7 +10,8 @@ import {
 } from 'effect/cli';
 import { FetchHttpClient } from 'effect/http';
 import { SkillSource, skills } from 'effect-cli-skills';
-import { hoistGlobalFlags } from '#/argv.ts';
+import { CommandTail, hoistGlobalFlags, splitCommandTail } from '#/argv.ts';
+import { connectCommand } from '#/commands/connect.ts';
 import { deploysCommand } from '#/commands/deploys.ts';
 import { errorsCommand } from '#/commands/errors.ts';
 import { initCommand } from '#/commands/init.ts';
@@ -34,7 +35,7 @@ import packageJson from '../package.json' with { type: 'json' };
 
 const root = Command.make('traces').pipe(
   Command.withDescription(
-    'read logs, deployments and traces from Vercel, Railway and Jaeger through one CLI\nAI agents: start with traces skills get core',
+    'read logs, deployments and traces from Vercel, Railway and Jaeger through one CLI, and tunnel to a Railway Postgres\nAI agents: start with traces skills get core',
   ),
   Command.withSubcommands([
     initCommand,
@@ -44,6 +45,7 @@ const root = Command.make('traces').pipe(
     errorsCommand,
     spansCommand,
     traceCommand,
+    connectCommand,
     secretCommand,
     skills({ cli: 'traces' }),
   ]),
@@ -51,7 +53,10 @@ const root = Command.make('traces').pipe(
 
 const run = Command.runWith(root, { version: packageJson.version });
 
-const program = run(hoistGlobalFlags(process.argv.slice(2))).pipe(
+const commandLine = splitCommandTail(hoistGlobalFlags(process.argv.slice(2)));
+
+const program = run(commandLine.args).pipe(
+  Effect.provideService(CommandTail, commandLine.tail),
   Effect.catch((error) => {
     // Already reported by the command (partial failures); only the exit code is left to carry.
     if (error instanceof ExitWith) return Effect.fail(error);

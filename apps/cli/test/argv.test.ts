@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { hoistGlobalFlags } from '#/argv.ts';
+import { Option } from 'effect';
+import { hoistGlobalFlags, splitCommandTail } from '#/argv.ts';
 
 const hoist = (...args: Array<string>) => [...hoistGlobalFlags(args)];
 
@@ -51,5 +52,47 @@ describe('hoistGlobalFlags', () => {
       '--config',
       'x',
     ]);
+  });
+});
+
+describe('connect postgres', () => {
+  test('global flags move behind both words of the command', () => {
+    expect(hoist('--env', 'staging', 'connect', 'postgres', 'main')).toEqual([
+      'connect',
+      'postgres',
+      '--env',
+      'staging',
+      'main',
+    ]);
+    expect(hoist('--json', 'connect', '--help')).toEqual([
+      'connect',
+      '--json',
+      '--help',
+    ]);
+  });
+
+  test('everything after the first -- is cut off, verbatim', () => {
+    expect(
+      splitCommandTail([
+        'connect',
+        'postgres',
+        '--',
+        'psql',
+        '--json',
+        '--',
+        'x',
+      ]),
+    ).toEqual({
+      args: ['connect', 'postgres'],
+      tail: Option.some(['psql', '--json', '--', 'x']),
+    });
+    expect(splitCommandTail(['connect', 'postgres', '--']).tail).toEqual(
+      Option.some([]),
+    );
+  });
+
+  test('other commands keep their --', () => {
+    const args = ['logs', '--', 'api'];
+    expect(splitCommandTail(args)).toEqual({ args, tail: Option.none() });
   });
 });

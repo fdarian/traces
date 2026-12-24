@@ -1,9 +1,14 @@
+import { Context, Option } from 'effect';
+
 const GLOBAL_VALUE_FLAGS: ReadonlyArray<string> = [
   '--project',
   '--env',
   '--config',
 ];
 const GLOBAL_BOOLEAN_FLAGS: ReadonlyArray<string> = ['--json'];
+
+/** Commands of two words: a flag is accepted only after the second. */
+const SUBCOMMANDS: Readonly<Record<string, string>> = { connect: 'postgres' };
 
 /** How many leading tokens `args[index]` takes if it is a global flag; 0 when it is not one. */
 const globalFlagWidth = (args: ReadonlyArray<string>, index: number) => {
@@ -49,5 +54,32 @@ export const hoistGlobalFlags = (
   ) {
     return args;
   }
-  return [command, ...leading.hoisted, ...args.slice(leading.end + 1)];
+  const next = args[leading.end + 1];
+  const path =
+    next !== undefined && SUBCOMMANDS[command] === next
+      ? [command, next]
+      : [command];
+  return [
+    ...path,
+    ...leading.hoisted,
+    ...args.slice(leading.end + path.length),
+  ];
+};
+
+/** What follows `--` in `traces connect postgres ... -- <command>`; `None` without a `--`. */
+export const CommandTail = Context.Reference<
+  Option.Option<ReadonlyArray<string>>
+>('traces/CommandTail', { defaultValue: () => Option.none() });
+
+/**
+ * The CLI framework would read what follows `--` as positional arguments of
+ * `connect postgres`, so it is cut off before parsing. Other commands are left
+ * to the framework.
+ */
+export const splitCommandTail = (args: ReadonlyArray<string>) => {
+  const end = args.indexOf('--');
+  if (end === -1 || args[0] !== 'connect' || args[1] !== 'postgres') {
+    return { args, tail: Option.none<ReadonlyArray<string>>() };
+  }
+  return { args: args.slice(0, end), tail: Option.some(args.slice(end + 1)) };
 };
