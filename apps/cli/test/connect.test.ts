@@ -69,6 +69,16 @@ if (mode === 'die') {
   console.log('child ready');
   setInterval(() => {}, 1000);
 }
+if (mode === 'count') {
+  let interrupts = 0;
+  process.on('SIGINT', () => {
+    interrupts++;
+    // Long enough for a second delivery to arrive.
+    setTimeout(() => { console.log('interrupts ' + interrupts); process.exit(0); }, 300);
+  });
+  console.log('child ready');
+  setInterval(() => {}, 1000);
+}
 if (mode === 'interactive') {
   let interrupts = 0;
   process.on('SIGINT', () => { interrupts++; console.log('interrupt ' + interrupts); });
@@ -244,6 +254,14 @@ describe('holding the tunnel', () => {
     await child.exited;
   });
 
+  test('Ctrl-\\ closes ssh too', async () => {
+    const child = spawnCli(['connect', 'postgres']);
+    await readUntil(child.stderr, 'Ctrl-C');
+    child.kill('SIGQUIT');
+    expect(await child.exited).toBe(130);
+    expect(isRunning(ssh().pid)).toBe(false);
+  });
+
   test('a dropped tunnel fails with the tunnel error', async () => {
     const child = spawnCli(['connect', 'postgres']);
     await readUntil(child.stderr, 'Ctrl-C');
@@ -262,6 +280,7 @@ describe('running a command', () => {
         PGHOSTADDR: '10.0.0.1',
         PGSERVICE: 'other',
         PGAPPNAME: 'kept',
+        PGSSLMODE: 'verify-full',
       },
     );
     expect(result.code).toBe(3);
@@ -280,6 +299,14 @@ describe('running a command', () => {
       PGAPPNAME: 'kept',
     });
     expect(isRunning(ssh().pid)).toBe(false);
+  });
+
+  test('a URL without sslmode leaves none for the command', async () => {
+    const result = await run(['connect', 'postgres', '--', 'fake-psql'], {
+      FAKE_URL: 'postgresql://reader:pw@db.railway.internal/app',
+      PGSSLMODE: 'verify-full',
+    });
+    expect(JSON.parse(result.stdout).env.PGSSLMODE).toBeUndefined();
   });
 
   test('uses --port', async () => {
@@ -394,6 +421,29 @@ describe('in a terminal', () => {
     expect(session.output()).not.toContain('interrupt 2');
     expect(session.output()).not.toContain('postgresql:');
     expect(isRunning(ssh().pid)).toBe(false);
+  });
+
+  test('Ctrl-C arrives once with stdin, stdout and stderr all redirected', async () => {
+    const log = join(directory, 'redirected.log');
+    const command = cli(['connect', 'postgres', '--', 'fake-psql']).join(' ');
+    const child = Bun.spawn(
+      ['sh', '-c', `exec ${command} </dev/null >${log} 2>&1`],
+      {
+        env: environmentWith({ FAKE_CHILD: 'count' }),
+        terminal: { cols: 80, rows: 24 },
+      },
+    );
+    const logged = async (text: string) => {
+      for (let attempt = 0; attempt <= 200; attempt++) {
+        if (existsSync(log) && readFileSync(log, 'utf8').includes(text)) return;
+        await Bun.sleep(25);
+      }
+      throw new Error(`no "${text}" in ${log}`);
+    };
+    await logged('child ready');
+    child.terminal?.write('\x03');
+    await logged('interrupts 1');
+    expect(await child.exited).toBe(0);
   });
 
   test('Ctrl-C that ends the command ends the tunnel too', async () => {

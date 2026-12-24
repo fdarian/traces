@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process';
+import { closeSync, openSync } from 'node:fs';
 import { constants } from 'node:os';
-import { isatty } from 'node:tty';
 import { Effect } from 'effect';
 import { UsageError } from '#/errors.ts';
 
@@ -13,6 +13,16 @@ export const commandNotFound = (command: string) =>
     hint: 'what follows `--` is run directly, not by a shell; for pipes use `-- sh -c "..."`',
   });
 
+/** Opening `/dev/tty` works only with one, however stdin, stdout and stderr are redirected. */
+const hasControllingTerminal = () => {
+  try {
+    closeSync(openSync('/dev/tty', 'r'));
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 /**
  * While the command runs, signals are its business: we outlive it so that its
  * exit code is ours and the tunnel stays up (a Ctrl+C in psql cancels a query).
@@ -22,7 +32,7 @@ export const commandNotFound = (command: string) =>
 const takeSignals = (deliver: (signal: NodeJS.Signals) => void) =>
   Effect.acquireRelease(
     Effect.sync(() => {
-      const fromTerminal = [0, 1, 2].some((fd) => isatty(fd));
+      const fromTerminal = hasControllingTerminal();
       return SIGNALS.map((signal) => {
         const others = process.listeners(signal);
         const listener = () => {

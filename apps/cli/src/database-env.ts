@@ -14,7 +14,7 @@ export const connectionParts = (url: URL) => {
 /**
  * What the command run through the tunnel gets on top of our own environment.
  * `undefined` removes an inherited variable: one left over would point `psql`
- * at another user or database.
+ * at another user or database, or demand a certificate that `127.0.0.1` cannot pass.
  */
 export const postgresEnvironment = (
   url: URL,
@@ -31,6 +31,6 @@ export const postgresEnvironment = (
     // Both take precedence over PGHOST and would send psql somewhere else.
     PGHOSTADDR: undefined,
     PGSERVICE: undefined,
-    ...(sslMode === null ? {} : { PGSSLMODE: sslMode }),
+    PGSSLMODE: sslMode === null ? undefined : sslMode,
   };
 };

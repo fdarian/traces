@@ -214,6 +214,6 @@ With `-- <command>`: stdin, stdout and stderr are the command's, and traces prin
 ### Notes
 
 - Everything after the first `--` is the command and its arguments, unchanged. It is run directly, not by a shell: use `-- sh -c "..."` for pipes or `$DATABASE_URL`.
-- The command gets your environment plus `DATABASE_URL`, `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` and, when the URL has `sslmode`, `PGSSLMODE`; inherited `PGHOSTADDR` and `PGSERVICE` are removed, so plain `psql` connects through the tunnel.
+- The command gets your environment plus `DATABASE_URL`, `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` and, when the URL has `sslmode`, `PGSSLMODE`. Inherited `PGHOSTADDR`, `PGSERVICE` and `PGSSLMODE` are removed, so plain `psql` connects through the tunnel. Any other parameter of the URL, such as `options`, is only in `DATABASE_URL`.
 - The exit code is the command's (128 + the signal number when a signal ended it). The tunnel closes when it exits. If the tunnel drops first, the command is stopped and traces exits 1. Only the command itself is stopped, not processes it started.
 - A command that is not found exits 2 before anything connects.

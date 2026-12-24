@@ -110,33 +110,36 @@ export const reserveLocalPort = (
   );
 };
 
+// A closed terminal and Ctrl+\\. Left alone, either kills this process and nothing else.
+const ENDING_SIGNALS = ['SIGHUP', 'SIGQUIT'] as const;
+
 /**
- * ssh is in its own process group, so a closed terminal must end it through us.
+ * ssh is in its own process group, so a signal that ends us must end it through us.
  * Listens until the scope closes: zsh sends SIGHUP twice, and the second would
  * kill this process before ssh if the first had removed the listener. This also
  * overrides `nohup`.
  */
-const onHangup = Effect.gen(function* () {
-  const hangup = yield* Deferred.make<never>();
+const onEndingSignal = Effect.gen(function* () {
+  const received = yield* Deferred.make<never>();
   yield* Effect.acquireRelease(
     Effect.sync(() => {
       const listener = () => {
-        Deferred.doneUnsafe(hangup, Effect.interrupt);
+        Deferred.doneUnsafe(received, Effect.interrupt);
       };
-      process.on('SIGHUP', listener);
+      for (const signal of ENDING_SIGNALS) process.on(signal, listener);
       return listener;
     }),
     (listener) =>
       Effect.sync(() => {
-        process.off('SIGHUP', listener);
+        for (const signal of ENDING_SIGNALS) process.off(signal, listener);
       }),
   );
-  return Deferred.await(hangup);
+  return Deferred.await(received);
 });
 
 /**
  * Opens the tunnel and runs `use` once ssh is forwarding the local port. ssh is killed when
- * `use` ends or is interrupted, or on SIGHUP; if ssh exits first, `use` is interrupted and
+ * `use` ends or is interrupted, or on SIGHUP or SIGQUIT; if ssh exits first, `use` is interrupted and
  * this fails. To just hold the tunnel open, pass a `use` that never ends.
  */
 export const withRailwayTunnel = <A, E, R>(
@@ -146,7 +149,7 @@ export const withRailwayTunnel = <A, E, R>(
   Effect.scoped(
     Effect.gen(function* () {
       // Before ssh, so that the listener outlives it when the scope closes.
-      const hangup = yield* onHangup;
+      const signalled = yield* onEndingSignal;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const ssh = yield* spawner
         .spawn(
@@ -191,6 +194,6 @@ export const withRailwayTunnel = <A, E, R>(
       const session = Effect.raceFirst(ready, exits(false)).pipe(
         Effect.andThen(Effect.raceFirst(use, exits(true))),
       );
-      return yield* Effect.raceFirst(session, hangup);
+      return yield* Effect.raceFirst(session, signalled);
     }),
   );
