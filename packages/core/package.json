@@ -16,6 +16,7 @@
     "effect": "catalog:"
   },
   "devDependencies": {
+    "@effect/platform-bun": "catalog:",
     "@types/bun": "1.3.14",
     "@types/node": "25.9.3",
     "tsrs": "catalog:",

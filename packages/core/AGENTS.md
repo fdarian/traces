@@ -17,6 +17,7 @@ Pure domain layer: the trace/issue model, the `TraceBackend` interface, the Jaeg
   - `paging.ts` — window paging for Jaeger search
   - `error-scan.ts` — error-trace scan; groups error spans with `src/issues/fingerprint.ts`, so CLI error groups match issues
 - `src/logs/` — provider-neutral log and deployment model; Railway and Vercel adapters are subfolders
+- `src/databases/` — Railway Postgres lookup (read-only URL only) and the `ssh -L` tunnel to it; no error there may quote a variable's value, so a query returning credentials passes `secretResponse` to `RailwayClient.query`
 - `src/issues/` — issue model and pure functions only
 - Consumed at runtime by `services/engine`. `packages/react` only vendors its types (see that package's guard file)
 

@@ -14,7 +14,9 @@ import {
   looksUnauthorized,
   parseEnvelope,
   type RailwayClient,
+  type RailwayQueryOptions,
   type Variables,
+  WITHHELD,
 } from './client.js';
 import { PROVIDER } from './normalize.js';
 import { LinkedProject } from './schema.js';
@@ -114,6 +116,7 @@ export const makeRailwayCliClient = Effect.gen(function* () {
     document: string,
     variables: Variables,
     schema: Schema.Codec<A, I>,
+    options?: RailwayQueryOptions,
   ): Effect.Effect<A, ProviderError> =>
     Effect.gen(function* () {
       const args = ['api', document, '--compact'];
@@ -135,10 +138,16 @@ export const makeRailwayCliClient = Effect.gen(function* () {
         const detail =
           parsed.messages.length > 0
             ? parsed.messages.join('; ')
-            : result.stderr.trim() || result.stdout.trim();
+            : result.stderr.trim() ||
+              result.stdout.trim() ||
+              `exit code ${result.exitCode}`;
         return yield* new ProviderRequestError({
           provider: PROVIDER,
-          cause: new Error(`railway api failed: ${detail}`),
+          cause: new Error(
+            options?.secretResponse
+              ? `railway api failed with exit code ${result.exitCode} (${WITHHELD})`
+              : `railway api failed: ${detail}`,
+          ),
         });
       }
       return yield* decodeEnvelopeData(
@@ -146,6 +155,7 @@ export const makeRailwayCliClient = Effect.gen(function* () {
         result.stdout,
         parsed,
         schema,
+        options,
       );
     });
 

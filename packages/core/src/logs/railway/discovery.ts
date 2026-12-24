@@ -5,6 +5,22 @@ import { PROVIDER } from './normalize.js';
 import { PROJECT_QUERY } from './queries.js';
 import { ProjectData } from './schema.js';
 
+export interface RailwayNamed {
+  readonly id: string;
+  readonly name: string;
+}
+
+/** An id is unambiguous, so it wins over a name that happens to equal another entry's id. */
+export const findByIdOrName = (
+  entries: ReadonlyArray<RailwayNamed>,
+  reference: string,
+): RailwayNamed | undefined =>
+  entries.find((entry) => entry.id === reference) ??
+  entries.find((entry) => entry.name === reference);
+
+export const describeNamed = (entries: ReadonlyArray<RailwayNamed>): string =>
+  entries.map((entry) => `${entry.name} (${entry.id})`).join(', ');
+
 /** Every service and environment of a Railway project. */
 export const railwayProjectLayout = (
   client: RailwayClient,

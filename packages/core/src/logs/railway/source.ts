@@ -13,6 +13,11 @@ import { floorMs, levelAllowed } from '../normalize.js';
 import type { LogSource } from '../source.js';
 import type { RailwayClient } from './client.js';
 import {
+  describeNamed,
+  findByIdOrName,
+  type RailwayNamed,
+} from './discovery.js';
+import {
   grepFilter,
   httpStatusFilter,
   joinFilter,
@@ -45,31 +50,6 @@ import {
 export const RAILWAY_RETENTION_NOTE =
   'Railway keeps logs for 3 days (Free), 7 days (Hobby) or 30 days (Pro); older logs are gone, so an empty result past that window is not evidence of "no errors".';
 
-interface NamedEdge {
-  readonly node: { readonly id: string; readonly name: string };
-}
-
-/** An id is unambiguous, so it wins over a name that happens to equal another entry's id. */
-const findByIdOrName = (
-  edges: ReadonlyArray<NamedEdge>,
-  reference: string,
-): NamedEdge | undefined =>
-  edges.find((edge) => edge.node.id === reference) ??
-  edges.find((edge) => edge.node.name === reference);
-
-/** The listed service a reference (id or name) points at; the lookup `makeRailwaySource` uses. */
-export const findRailwayService = (
-  services: ReadonlyArray<NamedEdge['node']>,
-  reference: string,
-) =>
-  findByIdOrName(
-    services.map((node) => ({ node })),
-    reference,
-  )?.node;
-
-const describeNamed = (edges: ReadonlyArray<NamedEdge>): string =>
-  edges.map((edge) => `${edge.node.name} (${edge.node.id})`).join(', ');
-
 const fetchProject = (client: RailwayClient, projectId: string) =>
   Effect.gen(function* () {
     const data = yield* client.query(
@@ -91,21 +71,25 @@ const fetchProject = (client: RailwayClient, projectId: string) =>
 
 type RailwayProject = Effect.Success<ReturnType<typeof fetchProject>>;
 
+const nodes = (edges: ReadonlyArray<{ readonly node: RailwayNamed }>) =>
+  edges.map((edge) => edge.node);
+
 const findEnvironment = (
   project: RailwayProject,
   projectId: string,
   reference: string,
 ) =>
   Effect.gen(function* () {
-    const environment = findByIdOrName(project.environments.edges, reference);
+    const environments = nodes(project.environments.edges);
+    const environment = findByIdOrName(environments, reference);
     if (environment === undefined) {
       return yield* new ProviderNotFound({
         provider: PROVIDER,
         what: `environment "${reference}" in project ${projectId}`,
-        hint: `available environments: ${describeNamed(project.environments.edges)}`,
+        hint: `available environments: ${describeNamed(environments)}`,
       });
     }
-    return environment.node.id;
+    return environment.id;
   });
 
 /** The environment id behind an id or name, the lookup Railway services use. */
@@ -130,15 +114,13 @@ export const makeRailwaySource = (
     const ids = yield* Effect.cached(
       Effect.gen(function* () {
         const project = yield* fetchProject(client, target.project);
-        const service = findByIdOrName(
-          project.services.edges,
-          target.serviceName,
-        );
+        const services = nodes(project.services.edges);
+        const service = findByIdOrName(services, target.serviceName);
         if (service === undefined) {
           return yield* new ProviderNotFound({
             provider: PROVIDER,
             what: `service "${target.serviceName}" in project ${target.project}`,
-            hint: `available services: ${describeNamed(project.services.edges)}`,
+            hint: `available services: ${describeNamed(services)}`,
           });
         }
         const environmentId = yield* findEnvironment(
@@ -147,7 +129,7 @@ export const makeRailwaySource = (
           target.environment,
         );
         return {
-          serviceId: service.node.id,
+          serviceId: service.id,
           environmentId,
         };
       }),
