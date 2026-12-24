@@ -109,6 +109,7 @@ export const resolveRailwayPostgres = (
     });
     const host = url.hostname.toLowerCase();
     // A URL naming another service would send its credentials into this one's container.
+    // Checked only when Railway returns the domain, so that its absence can't block every database.
     const ownDomain = data.variables.RAILWAY_PRIVATE_DOMAIN?.toLowerCase();
     if (
       !POSTGRES_PROTOCOLS.includes(url.protocol) ||

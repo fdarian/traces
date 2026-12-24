@@ -36,6 +36,8 @@ export const sshArgs = (
   '-o',
   'ServerAliveCountMax=3',
   // With `ControlMaster` in the user's ssh config the forward would live in a background master that outlives this process.
+  // `ForkAfterAuthentication yes` there would do the same; it is not overridden because
+  // OpenSSH before 8.7 rejects the option, and it is rarely set.
   '-o',
   'ControlPath=none',
   // ssh runs this only after it has bound the forward, so unlike a connect to the
