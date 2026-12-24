@@ -46,6 +46,27 @@ Lookup order:
 
 Tracing is configured per project: one source as a single object (`{provider: jaeger, url}` or `{provider: railway, project, environment?}`), or several as a map of named sources, with each service naming its own. A Railway source reuses `railway.auth`. See [tracing](tracing.md) for the shapes, the three config errors (unknown source, `tracing` on a service when the project has none, missing `tracing` when the project has several; an empty map is rejected too) and what each command shows.
 
+## Databases
+
+Optional `databases`, next to `services` in `traces.json` or in a project of the global file. Only `traces connect` reads it.
+
+```json
+"databases": {
+  "main": {
+    "engine": "postgres",
+    "provider": "railway",
+    "project": "<railway-project-id>",
+    "service": "<database-service>",
+    "environment": "production"
+  }
+}
+```
+
+- `engine` is `postgres` and `provider` is `railway`; both are required. `service` and `environment` accept a name or an id; `environment` defaults to `production`.
+- Auth is the project's `railway.auth`.
+- The URL comes from the `READONLY_DATABASE_URL` variable of that Railway service, never from `DATABASE_URL`. Without it `connect` fails (exit 3). Create a read-only role in the database, then set the variable to `postgresql://<user>:<password>@${{RAILWAY_PRIVATE_DOMAIN}}:5432/<database>`: it has to point at the service's own private domain.
+- Opening the tunnel needs OpenSSH and an SSH key registered with Railway (`railway ssh keys add`), whatever `railway.auth` is.
+
 ## Repo traces.json
 
 One project, no `projects` map and no `matcher`: the file's location is the matcher.
@@ -61,6 +82,6 @@ One project, no `projects` map and no `matcher`: the file's location is the matc
 }
 ```
 
-- `name` is optional and defaults to the git root's folder name; `railway`, `tracing` (single source or named map) and `services` take the same shape as a project in the global file. `"$schema"` is allowed and ignored; unknown keys are an error.
+- `name` is optional and defaults to the git root's folder name; `railway`, `tracing` (single source or named map), `services` and `databases` take the same shape as a project in the global file. `"$schema"` is allowed and ignored; unknown keys are an error.
 - Safe to commit: header secrets and the Railway token are `{"keychain"}` / `{"env"}` refs. Keep literal header values in the global file.
 - `traces init` writes `services` (and `tracing` with `--jaeger-url`), plus `"railway": {"auth": "cli"}` when it writes a Railway service; swap in a token ref by hand if you prefer. See `traces skills get core --file references/commands.md` for what init discovers.

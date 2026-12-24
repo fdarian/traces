@@ -11,7 +11,9 @@ stdout: compact text by default, piped or on a terminal; `--json` prints JSON in
 | 0 | ok |
 | 1 | runtime/provider error, or an unexpected bug (`error:` plus a hint that it is a bug in traces; `TRACES_DEBUG=1` adds the stack) |
 | 2 | usage/config error |
-| 3 | auth error |
+| 3 | auth error (also: no read-only database user, `ssh` not installed) |
+
+`traces connect postgres ... -- <command>` exits with the command's code instead; its own failures use the codes above.
 
 ## Limits
 
