@@ -14,13 +14,15 @@ import {
   withRailwayTunnel,
 } from '#/index.js';
 
-/** Listens where `-L` says and writes its pid, like an ssh that authenticated. */
+/** Listens where `-L` says, then runs `LocalCommand`'s echo, like an ssh that authenticated. */
 const FORWARDING_SSH = `
 const args = process.argv.slice(2);
 const forward = args[args.indexOf('-L') + 1].split(':');
 process.on('SIGUSR2', () => process.exit(255));
 await Bun.write(import.meta.dir + '/pid', String(process.pid));
 Bun.listen({ hostname: forward[0], port: Number(forward[1]), socket: { data() {} } });
+const local = args.find((arg) => arg.startsWith('LocalCommand=echo '));
+console.log(local.slice('LocalCommand=echo '.length));
 `;
 
 let directory: string;
@@ -120,6 +122,15 @@ describe('reserveLocalPort', () => {
         Effect.flip(reserveLocalPort(Option.some(taken.port))),
       );
       taken.server.close();
+      expect(error._tag).toBe('LocalPortUnavailableError');
+    });
+  }
+
+  for (const port of [0, 99999, 1.5]) {
+    test(`fails on the port ${port}`, async () => {
+      const error = await Effect.runPromise(
+        Effect.flip(reserveLocalPort(Option.some(port))),
+      );
       expect(error._tag).toBe('LocalPortUnavailableError');
     });
   }
@@ -259,6 +270,44 @@ describe('withRailwayTunnel', () => {
       opened: false,
     });
     expect(error.message).toContain('registered with Railway');
+  });
+
+  test('a port another process answers on is not the tunnel', async () => {
+    const foreign = await listen('127.0.0.1');
+    const used = join(directory, 'used');
+    const error = await withFakeSsh(
+      'await Bun.sleep(300); process.exit(255)',
+      Effect.flip(
+        withRailwayTunnel(
+          optionsFor(foreign.port),
+          Effect.promise(() => writeFile(used, '')),
+        ),
+      ),
+    );
+    foreign.server.close();
+    expect(existsSync(used)).toBe(false);
+    expect(error).toMatchObject({ _tag: 'TunnelExitedError', opened: false });
+  });
+
+  test('kills ssh on SIGHUP, which its process group never receives', async () => {
+    const listeners = process.listenerCount('SIGHUP');
+    const exit = await withFakeSsh(
+      FORWARDING_SSH,
+      Effect.gen(function* () {
+        const port = yield* freePort;
+        return yield* Effect.exit(
+          withRailwayTunnel(
+            optionsFor(port),
+            Effect.sync(() => process.emit('SIGHUP')).pipe(
+              Effect.andThen(Effect.never),
+            ),
+          ),
+        );
+      }),
+    );
+    expect(Exit.hasInterrupts(exit)).toBe(true);
+    expect(isRunning(sshPid())).toBe(false);
+    expect(process.listenerCount('SIGHUP')).toBe(listeners);
   });
 
   test('a missing ssh is a spawn error', async () => {

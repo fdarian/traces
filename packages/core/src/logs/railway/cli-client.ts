@@ -16,6 +16,7 @@ import {
   type RailwayClient,
   type RailwayQueryOptions,
   type Variables,
+  WITHHELD,
 } from './client.js';
 import { PROVIDER } from './normalize.js';
 import { LinkedProject } from './schema.js';
@@ -134,15 +135,17 @@ export const makeRailwayCliClient = Effect.gen(function* () {
         });
       }
       if (result.exitCode !== 0 || parsed.messages.length > 0) {
-        // stdout is the response body, which may hold credentials.
-        const output = options?.secretResponse ? '' : result.stdout.trim();
         const detail =
           parsed.messages.length > 0
             ? parsed.messages.join('; ')
-            : result.stderr.trim() || output || `exit code ${result.exitCode}`;
+            : result.stderr.trim() || result.stdout.trim();
         return yield* new ProviderRequestError({
           provider: PROVIDER,
-          cause: new Error(`railway api failed: ${detail}`),
+          cause: new Error(
+            options?.secretResponse
+              ? `railway api failed with exit code ${result.exitCode} (${WITHHELD})`
+              : `railway api failed: ${detail}`,
+          ),
         });
       }
       return yield* decodeEnvelopeData(

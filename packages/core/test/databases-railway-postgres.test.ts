@@ -117,7 +117,7 @@ describe('resolveRailwayPostgres', () => {
     const database = await overHttp(
       {
         variables: {
-          READONLY_DATABASE_URL: 'postgres://reader@db.internal/app',
+          READONLY_DATABASE_URL: 'postgres://reader@db.railway.internal/app',
         },
       },
       (client) =>
@@ -155,6 +155,7 @@ describe('resolveRailwayPostgres', () => {
     PASSWORD,
     `mysql://reader:${PASSWORD}@db.internal/app`,
     `postgresql:${PASSWORD}`,
+    `postgresql://reader:${PASSWORD}@proxy.rlwy.net:41234/app`,
   ]) {
     test(`rejects ${value.slice(0, 11)}... without quoting it`, async () => {
       const error = await failure({
@@ -192,10 +193,34 @@ describe('resolveRailwayPostgres', () => {
     });
   });
 
+  test('a failed variables query over HTTP quotes no response message', async () => {
+    const error = await makeRailwayHttpClient(Redacted.make('token')).pipe(
+      Effect.flatMap((client) =>
+        Effect.flip(
+          client.query('variables', 'query', {}, undefined as never, {
+            secretResponse: true,
+          }),
+        ),
+      ),
+      Effect.provide(
+        fakeRailwayHttp(() => null, [], {
+          body: { errors: [{ message: `cannot render ${URL_VALUE}` }] },
+        }),
+      ),
+      Effect.runPromise,
+    );
+    expect(printed(error)).not.toContain(PASSWORD);
+  });
+
   // The CLI prints the same stdout for every call, so the query is checked directly.
   for (const [name, options] of [
     ['a failed run', { exitCode: 1, stdout: URL_VALUE }],
     ['output that is not JSON', { stdout: URL_VALUE }],
+    ['stderr', { exitCode: 1, stdout: '', stderr: URL_VALUE }],
+    [
+      'a GraphQL message',
+      { stdout: JSON.stringify({ errors: [{ message: URL_VALUE }] }) },
+    ],
   ] as const) {
     test(`a secret query over the CLI quotes nothing from ${name}`, async () => {
       const error = await overCli(options, (client) =>

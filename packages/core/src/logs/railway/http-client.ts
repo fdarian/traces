@@ -12,6 +12,7 @@ import {
   type RailwayClient,
   type RailwayQueryOptions,
   type Variables,
+  WITHHELD,
 } from './client.js';
 import { PROVIDER } from './normalize.js';
 
@@ -69,21 +70,13 @@ export const makeRailwayHttpClient = (token: Redacted.Redacted<string>) =>
             cause: new Error('rate limited by Railway'),
           });
         }
-        if (response.status < 200 || response.status >= 300) {
-          const body = options?.secretResponse ? '' : text;
-          const detail = messages.length > 0 ? messages.join('; ') : body;
+        const failed = response.status < 200 || response.status >= 300;
+        if (failed || messages.length > 0) {
+          const detail = messages.length > 0 ? messages.join('; ') : text;
           return yield* new ProviderRequestError({
             provider: PROVIDER,
             cause: new Error(
-              `${operation}: HTTP ${response.status}: ${detail.slice(0, 300)}`,
-            ),
-          });
-        }
-        if (messages.length > 0) {
-          return yield* new ProviderRequestError({
-            provider: PROVIDER,
-            cause: new Error(
-              `${operation}: HTTP ${response.status}: ${messages.join('; ')}`,
+              `${operation}: HTTP ${response.status}: ${options?.secretResponse ? WITHHELD : detail.slice(0, 300)}`,
             ),
           });
         }

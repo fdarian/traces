@@ -11,7 +11,7 @@ import { Envelope, ProjectData } from './schema.js';
 export type Variables = Readonly<Record<string, string | number | undefined>>;
 
 export interface RailwayQueryOptions {
-  /** The response holds credentials, so no error may quote the body or a decoded value. */
+  /** The response holds credentials, so no error may quote anything the transport returned. */
   readonly secretResponse: true;
 }
 
@@ -44,7 +44,7 @@ export const parseEnvelope = (text: string): ParsedEnvelope => {
 export const looksUnauthorized = (texts: ReadonlyArray<string>): boolean =>
   texts.some((text) => /not authorized|unauthorized/i.test(text));
 
-const WITHHELD = 'details withheld: the response holds credentials';
+export const WITHHELD = 'details withheld: the response holds credentials';
 
 /** Decodes the `data` of an error-free envelope; `text` is only quoted when it is not an envelope. */
 export const decodeEnvelopeData = <A, I>(

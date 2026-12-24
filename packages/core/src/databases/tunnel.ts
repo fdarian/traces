@@ -1,5 +1,5 @@
 import * as net from 'node:net';
-import { Effect, Option, Schedule } from 'effect';
+import { Effect, Option, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import {
   LocalPortUnavailableError,
@@ -12,6 +12,7 @@ const SSH_HOST = 'ssh.railway.com';
 const LOOPBACK = '127.0.0.1';
 // Long enough to approve the key in an SSH agent such as 1Password.
 const READY_TIMEOUT_SECONDS = 60;
+const READY_LINE = 'traces-tunnel-ready';
 
 export interface RailwayTunnelOptions {
   readonly serviceInstanceId: string;
@@ -37,6 +38,15 @@ export const sshArgs = (
   // With `ControlMaster` in the user's ssh config the forward would live in a background master that outlives this process.
   '-o',
   'ControlPath=none',
+  // Likewise, forking would leave the forward in a process we don't hold.
+  '-o',
+  'ForkAfterAuthentication=no',
+  // ssh runs this only after it has bound the forward, so unlike a connect to the
+  // port it can't be answered by some other process that took the port first.
+  '-o',
+  'PermitLocalCommand=yes',
+  '-o',
+  `LocalCommand=echo ${READY_LINE}`,
   ...(Option.isSome(options.identityFile)
     ? ['-i', options.identityFile.value, '-o', 'IdentitiesOnly=yes']
     : []),
@@ -81,8 +91,14 @@ export const reserveLocalPort = (
 ): Effect.Effect<number, LocalPortUnavailableError> => {
   if (Option.isNone(requested)) return listenOnce(0);
   const port = requested.value;
-  // macOS lets 127.0.0.1 be bound beside a server listening on all addresses, which
-  // would pass for the open tunnel until ssh binds, so also check nothing answers.
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return new LocalPortUnavailableError({
+      port,
+      cause: new Error('a port is a number from 1 to 65535'),
+    });
+  }
+  // macOS lets 127.0.0.1 be bound beside a server listening on all addresses,
+  // so a successful bind alone does not mean the port is unused.
   return connects(port).pipe(
     Effect.matchEffect({
       onSuccess: () =>
@@ -95,16 +111,25 @@ export const reserveLocalPort = (
   );
 };
 
+/** ssh is in its own process group, so a closed terminal must end it through us. */
+const hangup = Effect.callback<never>((resume) => {
+  const onHangup = () => resume(Effect.interrupt);
+  process.once('SIGHUP', onHangup);
+  return Effect.sync(() => {
+    process.off('SIGHUP', onHangup);
+  });
+});
+
 /**
- * Opens the tunnel and runs `use` once the local port accepts. ssh is killed when
- * `use` ends or is interrupted; if ssh exits first, `use` is interrupted and this fails.
- * To just hold the tunnel open, pass a `use` that never ends.
+ * Opens the tunnel and runs `use` once ssh is forwarding the local port. ssh is killed when
+ * `use` ends or is interrupted, or on SIGHUP; if ssh exits first, `use` is interrupted and
+ * this fails. To just hold the tunnel open, pass a `use` that never ends.
  */
 export const withRailwayTunnel = <A, E, R>(
   options: RailwayTunnelOptions,
   use: Effect.Effect<A, E, R>,
-) =>
-  Effect.scoped(
+) => {
+  const tunnel = Effect.scoped(
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const ssh = yield* spawner
@@ -112,7 +137,8 @@ export const withRailwayTunnel = <A, E, R>(
           ChildProcess.make('ssh', sshArgs(options), {
             extendEnv: true,
             stdin: 'ignore',
-            stdout: 'ignore',
+            // Carries only the ready line: `-N` runs nothing on the remote side.
+            stdout: 'pipe',
             stderr: 'inherit',
             // Its own process group: a Ctrl+C meant for the command run through the
             // tunnel (psql cancelling a query) must not reach ssh.
@@ -129,11 +155,16 @@ export const withRailwayTunnel = <A, E, R>(
             onFailure: () => new TunnelExitedError({ opened }),
           }),
         );
-      // ssh binds the local port only once it is authenticated.
-      const ready = connects(options.localPort).pipe(
-        Effect.retry(Schedule.spaced('200 millis')),
-        // Retried forever, so only the timeout below can end it unsuccessfully.
+      const ready = ssh.stdout.pipe(
+        Stream.decodeText(),
+        Stream.splitLines,
+        Stream.filter((line) => line === READY_LINE),
+        Stream.runHead,
         Effect.orDie,
+        // Closed without the line: ssh is exiting, which `exits` reports.
+        Effect.flatMap((line) =>
+          Option.isSome(line) ? Effect.void : Effect.never,
+        ),
         Effect.timeoutOrElse({
           duration: `${READY_TIMEOUT_SECONDS} seconds`,
           orElse: () =>
@@ -144,3 +175,5 @@ export const withRailwayTunnel = <A, E, R>(
       return yield* Effect.raceFirst(use, exits(true));
     }),
   );
+  return Effect.raceFirst(tunnel, hangup);
+};

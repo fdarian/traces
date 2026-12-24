@@ -18,6 +18,8 @@ import {
 
 const POSTGRES_PORT = 5432;
 const POSTGRES_PROTOCOLS = ['postgres:', 'postgresql:'];
+// The tunnel ends inside the service's container, so a public proxy address leads nowhere.
+const PRIVATE_DOMAIN_SUFFIX = '.railway.internal';
 
 export interface RailwayDatabaseTarget {
   /** Project id. */
@@ -105,7 +107,10 @@ export const resolveRailwayPostgres = (
       try: () => new URL(value),
       catch: () => new ConnectionUrlError(names),
     });
-    if (!POSTGRES_PROTOCOLS.includes(url.protocol) || url.hostname === '') {
+    if (
+      !POSTGRES_PROTOCOLS.includes(url.protocol) ||
+      !url.hostname.endsWith(PRIVATE_DOMAIN_SUFFIX)
+    ) {
       return yield* new ConnectionUrlError(names);
     }
 
