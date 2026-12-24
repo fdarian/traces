@@ -166,6 +166,25 @@ describe('resolveRailwayPostgres', () => {
     });
   }
 
+  test("requires the URL to be on the service's own private domain", async () => {
+    const variables = {
+      READONLY_DATABASE_URL: URL_VALUE,
+      RAILWAY_PRIVATE_DOMAIN: 'api.railway.internal',
+    };
+    const error = await failure({ variables });
+    expect(error._tag).toBe('ConnectionUrlError');
+    const database = await overHttp(
+      {
+        variables: {
+          ...variables,
+          RAILWAY_PRIVATE_DOMAIN: 'DB.railway.internal',
+        },
+      },
+      (client) => resolveRailwayPostgres(client, target),
+    );
+    expect(database.remotePort).toBe(6000);
+  });
+
   test('a variables response of the wrong shape quotes no value', async () => {
     const error = await failure({
       variables: { READONLY_DATABASE_URL: [URL_VALUE, OTHER_SECRET] },

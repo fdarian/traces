@@ -22,7 +22,8 @@ process.on('SIGUSR2', () => process.exit(255));
 await Bun.write(import.meta.dir + '/pid', String(process.pid));
 Bun.listen({ hostname: forward[0], port: Number(forward[1]), socket: { data() {} } });
 const local = args.find((arg) => arg.startsWith('LocalCommand=echo '));
-console.log(local.slice('LocalCommand=echo '.length));
+// Behind shell startup text that ends without a newline.
+console.log('motd' + local.slice('LocalCommand=echo '.length));
 `;
 
 let directory: string;
@@ -291,6 +292,7 @@ describe('withRailwayTunnel', () => {
 
   test('kills ssh on SIGHUP, which its process group never receives', async () => {
     const listeners = process.listenerCount('SIGHUP');
+    let duringCleanup = 0;
     const exit = await withFakeSsh(
       FORWARDING_SSH,
       Effect.gen(function* () {
@@ -300,6 +302,12 @@ describe('withRailwayTunnel', () => {
             optionsFor(port),
             Effect.sync(() => process.emit('SIGHUP')).pipe(
               Effect.andThen(Effect.never),
+              // Where a second SIGHUP would land.
+              Effect.ensuring(
+                Effect.sync(() => {
+                  duringCleanup = process.listenerCount('SIGHUP');
+                }),
+              ),
             ),
           ),
         );
@@ -307,6 +315,7 @@ describe('withRailwayTunnel', () => {
     );
     expect(Exit.hasInterrupts(exit)).toBe(true);
     expect(isRunning(sshPid())).toBe(false);
+    expect(duringCleanup).toBe(listeners + 1);
     expect(process.listenerCount('SIGHUP')).toBe(listeners);
   });
 

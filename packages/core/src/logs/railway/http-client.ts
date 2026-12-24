@@ -72,11 +72,12 @@ export const makeRailwayHttpClient = (token: Redacted.Redacted<string>) =>
         }
         const failed = response.status < 200 || response.status >= 300;
         if (failed || messages.length > 0) {
-          const detail = messages.length > 0 ? messages.join('; ') : text;
+          const detail =
+            messages.length > 0 ? messages.join('; ') : text.slice(0, 300);
           return yield* new ProviderRequestError({
             provider: PROVIDER,
             cause: new Error(
-              `${operation}: HTTP ${response.status}: ${options?.secretResponse ? WITHHELD : detail.slice(0, 300)}`,
+              `${operation}: HTTP ${response.status}: ${options?.secretResponse ? WITHHELD : detail}`,
             ),
           });
         }

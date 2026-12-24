@@ -1,5 +1,5 @@
 import * as net from 'node:net';
-import { Effect, Option, Stream } from 'effect';
+import { Deferred, Effect, Option, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import {
   LocalPortUnavailableError,
@@ -38,9 +38,6 @@ export const sshArgs = (
   // With `ControlMaster` in the user's ssh config the forward would live in a background master that outlives this process.
   '-o',
   'ControlPath=none',
-  // Likewise, forking would leave the forward in a process we don't hold.
-  '-o',
-  'ForkAfterAuthentication=no',
   // ssh runs this only after it has bound the forward, so unlike a connect to the
   // port it can't be answered by some other process that took the port first.
   '-o',
@@ -111,13 +108,28 @@ export const reserveLocalPort = (
   );
 };
 
-/** ssh is in its own process group, so a closed terminal must end it through us. */
-const hangup = Effect.callback<never>((resume) => {
-  const onHangup = () => resume(Effect.interrupt);
-  process.once('SIGHUP', onHangup);
-  return Effect.sync(() => {
-    process.off('SIGHUP', onHangup);
-  });
+/**
+ * ssh is in its own process group, so a closed terminal must end it through us.
+ * Listens until the scope closes: zsh sends SIGHUP twice, and the second would
+ * kill this process before ssh if the first had removed the listener. This also
+ * overrides `nohup`.
+ */
+const onHangup = Effect.gen(function* () {
+  const hangup = yield* Deferred.make<never>();
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      const listener = () => {
+        Deferred.doneUnsafe(hangup, Effect.interrupt);
+      };
+      process.on('SIGHUP', listener);
+      return listener;
+    }),
+    (listener) =>
+      Effect.sync(() => {
+        process.off('SIGHUP', listener);
+      }),
+  );
+  return Deferred.await(hangup);
 });
 
 /**
@@ -128,9 +140,11 @@ const hangup = Effect.callback<never>((resume) => {
 export const withRailwayTunnel = <A, E, R>(
   options: RailwayTunnelOptions,
   use: Effect.Effect<A, E, R>,
-) => {
-  const tunnel = Effect.scoped(
+) =>
+  Effect.scoped(
     Effect.gen(function* () {
+      // Before ssh, so that the listener outlives it when the scope closes.
+      const hangup = yield* onHangup;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const ssh = yield* spawner
         .spawn(
@@ -158,7 +172,8 @@ export const withRailwayTunnel = <A, E, R>(
       const ready = ssh.stdout.pipe(
         Stream.decodeText(),
         Stream.splitLines,
-        Stream.filter((line) => line === READY_LINE),
+        // The shell that runs `LocalCommand` may print startup text on the same line.
+        Stream.filter((line) => line.endsWith(READY_LINE)),
         Stream.runHead,
         Effect.orDie,
         // Closed without the line: ssh is exiting, which `exits` reports.
@@ -171,9 +186,9 @@ export const withRailwayTunnel = <A, E, R>(
             new TunnelNotReadyError({ seconds: READY_TIMEOUT_SECONDS }),
         }),
       );
-      yield* Effect.raceFirst(ready, exits(false));
-      return yield* Effect.raceFirst(use, exits(true));
+      const session = Effect.raceFirst(ready, exits(false)).pipe(
+        Effect.andThen(Effect.raceFirst(use, exits(true))),
+      );
+      return yield* Effect.raceFirst(session, hangup);
     }),
   );
-  return Effect.raceFirst(tunnel, hangup);
-};

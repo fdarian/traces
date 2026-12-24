@@ -138,7 +138,9 @@ export const makeRailwayCliClient = Effect.gen(function* () {
         const detail =
           parsed.messages.length > 0
             ? parsed.messages.join('; ')
-            : result.stderr.trim() || result.stdout.trim();
+            : result.stderr.trim() ||
+              result.stdout.trim() ||
+              `exit code ${result.exitCode}`;
         return yield* new ProviderRequestError({
           provider: PROVIDER,
           cause: new Error(

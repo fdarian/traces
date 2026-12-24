@@ -14,9 +14,10 @@ export const ServiceInstanceData = Schema.Struct({
 export const VARIABLES_QUERY =
   'query($p:String!,$e:String!,$s:String!){variables(projectId:$p,environmentId:$e,serviceId:$s)}';
 
-/** Only the read-only URL is declared: decoding drops every other variable. */
+/** Decoding drops every undeclared variable, so no other credential is held. */
 export const ReadOnlyUrlData = Schema.Struct({
   variables: Schema.Struct({
     READONLY_DATABASE_URL: Schema.optional(Schema.NullOr(Schema.String)),
+    RAILWAY_PRIVATE_DOMAIN: Schema.optional(Schema.NullOr(Schema.String)),
   }),
 });

@@ -107,9 +107,13 @@ export const resolveRailwayPostgres = (
       try: () => new URL(value),
       catch: () => new ConnectionUrlError(names),
     });
+    const host = url.hostname.toLowerCase();
+    // A URL naming another service would send its credentials into this one's container.
+    const ownDomain = data.variables.RAILWAY_PRIVATE_DOMAIN?.toLowerCase();
     if (
       !POSTGRES_PROTOCOLS.includes(url.protocol) ||
-      !url.hostname.endsWith(PRIVATE_DOMAIN_SUFFIX)
+      !host.endsWith(PRIVATE_DOMAIN_SUFFIX) ||
+      (ownDomain !== undefined && host !== ownDomain)
     ) {
       return yield* new ConnectionUrlError(names);
     }

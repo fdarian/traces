@@ -16,7 +16,7 @@ export class ConnectionUrlError extends Schema.TaggedError<ConnectionUrlError>()
   { service: Schema.String, environment: Schema.String },
 ) {
   override get message(): string {
-    return `READONLY_DATABASE_URL on ${this.service} (${this.environment}) is not a postgres:// URL on the private network (*.railway.internal); build it from RAILWAY_PRIVATE_DOMAIN`;
+    return `READONLY_DATABASE_URL on ${this.service} (${this.environment}) is not a postgres:// URL on the service's own private domain; point at the database service itself and build the URL from its RAILWAY_PRIVATE_DOMAIN`;
   }
 }
 
