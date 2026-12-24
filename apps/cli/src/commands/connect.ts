@@ -11,7 +11,7 @@ import { Console, Effect, Option, Redacted } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
 import { FileSystem } from 'effect/FileSystem';
 import { CommandTail } from '#/argv.ts';
-import { commandNotFound, runChildCommand } from '#/child-command.ts';
+import { runChildCommand, unresolvedCommand } from '#/child-command.ts';
 import { railwayEnvironmentFor } from '#/config.ts';
 import { connectionParts, postgresEnvironment } from '#/database-env.ts';
 import { UsageError } from '#/errors.ts';
@@ -103,7 +103,7 @@ const postgresCommand = Command.make('postgres', postgresOptions, (args) =>
       ? Option.some(yield* identityFile(args.identity.value))
       : Option.none<string>();
     if (Option.isSome(command) && Bun.which(command.value.command) === null) {
-      return yield* commandNotFound(command.value.command);
+      return yield* unresolvedCommand(command.value.command);
     }
     const localPort = yield* reserveLocalPort(args.port);
 

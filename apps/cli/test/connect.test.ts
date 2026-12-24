@@ -501,6 +501,12 @@ describe('refused before Railway is called', () => {
       ['connect', 'postgres', '--', 'no-such-command'],
       'command not found: no-such-command',
     );
+    const script = join(directory, 'not-executable.sh');
+    writeFileSync(script, '#!/bin/sh\n');
+    await refused(
+      ['connect', 'postgres', '--', script],
+      `cannot run ${script}`,
+    );
   });
 
   test('which database', async () => {

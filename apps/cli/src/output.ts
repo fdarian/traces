@@ -477,7 +477,7 @@ export const renderError = (error: unknown): RenderedError => {
   if (error instanceof ConnectionUrlError) {
     return {
       message: error.message,
-      hint: `set it to ${READ_ONLY_URL_EXAMPLE}`,
+      hint: `set it to ${READ_ONLY_URL_EXAMPLE}, percent-encoding any /, ?, # or % in the user or password`,
       code: EXIT_CODES.runtime,
     };
   }
