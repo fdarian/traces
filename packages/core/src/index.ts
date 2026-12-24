@@ -3,6 +3,27 @@ export type {
   TraceQuery,
 } from './backend.js';
 export { TraceBackend } from './backend.js';
+export {
+  ConnectionUrlError,
+  LocalPortUnavailableError,
+  NoReadOnlyUserError,
+  TunnelExitedError,
+  TunnelNotReadyError,
+  TunnelSpawnError,
+} from './databases/errors.js';
+export type {
+  RailwayDatabaseTarget,
+  RailwayPostgres,
+} from './databases/railway-postgres.js';
+export {
+  localConnectionUrl,
+  resolveRailwayPostgres,
+} from './databases/railway-postgres.js';
+export type { RailwayTunnelOptions } from './databases/tunnel.js';
+export {
+  reserveLocalPort,
+  withRailwayTunnel,
+} from './databases/tunnel.js';
 
 export {
   TraceBackendBadResponse,

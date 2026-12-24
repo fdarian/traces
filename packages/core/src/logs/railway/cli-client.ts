@@ -14,6 +14,7 @@ import {
   looksUnauthorized,
   parseEnvelope,
   type RailwayClient,
+  type RailwayQueryOptions,
   type Variables,
 } from './client.js';
 import { PROVIDER } from './normalize.js';
@@ -114,6 +115,7 @@ export const makeRailwayCliClient = Effect.gen(function* () {
     document: string,
     variables: Variables,
     schema: Schema.Codec<A, I>,
+    options?: RailwayQueryOptions,
   ): Effect.Effect<A, ProviderError> =>
     Effect.gen(function* () {
       const args = ['api', document, '--compact'];
@@ -132,10 +134,12 @@ export const makeRailwayCliClient = Effect.gen(function* () {
         });
       }
       if (result.exitCode !== 0 || parsed.messages.length > 0) {
+        // stdout is the response body, which may hold credentials.
+        const output = options?.secretResponse ? '' : result.stdout.trim();
         const detail =
           parsed.messages.length > 0
             ? parsed.messages.join('; ')
-            : result.stderr.trim() || result.stdout.trim();
+            : result.stderr.trim() || output || `exit code ${result.exitCode}`;
         return yield* new ProviderRequestError({
           provider: PROVIDER,
           cause: new Error(`railway api failed: ${detail}`),
@@ -146,6 +150,7 @@ export const makeRailwayCliClient = Effect.gen(function* () {
         result.stdout,
         parsed,
         schema,
+        options,
       );
     });
 

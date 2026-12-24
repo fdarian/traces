@@ -10,6 +10,7 @@ import {
   looksUnauthorized,
   parseEnvelope,
   type RailwayClient,
+  type RailwayQueryOptions,
   type Variables,
 } from './client.js';
 import { PROVIDER } from './normalize.js';
@@ -29,6 +30,7 @@ export const makeRailwayHttpClient = (token: Redacted.Redacted<string>) =>
       document: string,
       variables: Variables,
       schema: Schema.Codec<A, I>,
+      options?: RailwayQueryOptions,
     ): Effect.Effect<A, ProviderError> =>
       Effect.gen(function* () {
         const definedVariables: Record<string, string | number> = {};
@@ -68,7 +70,8 @@ export const makeRailwayHttpClient = (token: Redacted.Redacted<string>) =>
           });
         }
         if (response.status < 200 || response.status >= 300) {
-          const detail = messages.length > 0 ? messages.join('; ') : text;
+          const body = options?.secretResponse ? '' : text;
+          const detail = messages.length > 0 ? messages.join('; ') : body;
           return yield* new ProviderRequestError({
             provider: PROVIDER,
             cause: new Error(
@@ -84,7 +87,13 @@ export const makeRailwayHttpClient = (token: Redacted.Redacted<string>) =>
             ),
           });
         }
-        return yield* decodeEnvelopeData(operation, text, parsed, schema);
+        return yield* decodeEnvelopeData(
+          operation,
+          text,
+          parsed,
+          schema,
+          options,
+        );
       });
 
     return { query } satisfies RailwayClient;

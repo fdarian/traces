@@ -10,6 +10,11 @@ import { Envelope, ProjectData } from './schema.js';
 
 export type Variables = Readonly<Record<string, string | number | undefined>>;
 
+export interface RailwayQueryOptions {
+  /** The response holds credentials, so no error may quote the body or a decoded value. */
+  readonly secretResponse: true;
+}
+
 /** Runs one Railway GraphQL document, whichever transport carries it. */
 export interface RailwayClient {
   readonly query: <A, I>(
@@ -17,6 +22,7 @@ export interface RailwayClient {
     document: string,
     variables: Variables,
     schema: Schema.Codec<A, I>,
+    options?: RailwayQueryOptions,
   ) => Effect.Effect<A, ProviderError>;
 }
 
@@ -38,25 +44,27 @@ export const parseEnvelope = (text: string): ParsedEnvelope => {
 export const looksUnauthorized = (texts: ReadonlyArray<string>): boolean =>
   texts.some((text) => /not authorized|unauthorized/i.test(text));
 
+const WITHHELD = 'details withheld: the response holds credentials';
+
 /** Decodes the `data` of an error-free envelope; `text` is only quoted when it is not an envelope. */
 export const decodeEnvelopeData = <A, I>(
   operation: string,
   text: string,
   parsed: ParsedEnvelope,
   schema: Schema.Codec<A, I>,
+  options?: RailwayQueryOptions,
 ): Effect.Effect<A, ProviderResponseInvalid> => {
-  if (Option.isNone(parsed.envelope)) {
-    return new ProviderResponseInvalid({
+  const invalid = (cause: unknown) =>
+    new ProviderResponseInvalid({
       provider: PROVIDER,
       operation,
-      cause: new Error(`not a JSON envelope: ${text.slice(0, 200)}`),
+      cause: options?.secretResponse ? new Error(WITHHELD) : cause,
     });
+  if (Option.isNone(parsed.envelope)) {
+    return invalid(new Error(`not a JSON envelope: ${text.slice(0, 200)}`));
   }
   return Schema.decodeUnknownEffect(schema)(parsed.envelope.value.data).pipe(
-    Effect.mapError(
-      (cause) =>
-        new ProviderResponseInvalid({ provider: PROVIDER, operation, cause }),
-    ),
+    Effect.mapError(invalid),
   );
 };
 
