@@ -428,7 +428,7 @@ export const renderError = (error: unknown): RenderedError => {
   if (error instanceof EnvVarMissing) {
     return {
       message: `environment variable ${error.name} is not set`,
-      hint: `export ${error.name}=<value> and retry`,
+      hint: `export ${error.name}=<value> and retry (.env files are not read)`,
       code: EXIT_CODES.auth,
     };
   }
