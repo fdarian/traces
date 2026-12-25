@@ -4,7 +4,8 @@ import { ProviderAuthError } from '@traces/core';
 import { Config, Effect, Option, Redacted, Schema } from 'effect';
 import { FileSystem } from 'effect/FileSystem';
 
-const LOGIN_HINT = 'run `vercel login` or set VERCEL_TOKEN';
+const LOGIN_HINT =
+  'run `vercel login` or export VERCEL_TOKEN (.env files are not read)';
 
 const AuthFile = Schema.fromJsonString(Schema.Struct({ token: Schema.String }));
 
