@@ -1,5 +1,20 @@
 # @traces/cli
 
+## 0.2.0
+
+### Minor Changes
+
+- f1fc192: `traces` no longer loads the `.env` file of the folder it runs in: `{"env"}` secret refs, `VERCEL_TOKEN` and every other variable now come only from the real environment, and a command run through `connect postgres --` no longer inherits the file's variables.
+  
+  If you kept a token in `.env`, export it in your shell (or load the file with a tool such as `direnv`), or for a `{"env"}` ref, store the token with `traces secret set <name>` and change the ref to `{"keychain": "<name>"}`.
+- 4ee1f36: `traces connect postgres [name]` opens a tunnel to a Railway Postgres listed in the new `databases` config, always as the user of the service's `READONLY_DATABASE_URL`. It prints the local connection URL and holds the tunnel, or runs a command through it: `traces connect postgres -- psql`.
+  
+  Older CLI versions reject unknown config keys, so everyone sharing a committed `traces.json` has to upgrade before `databases` is added to it.
+
+### Patch Changes
+
+- 0597596: `connect postgres -- <command>` says it cannot run a file that exists but is not executable, instead of "command not found". The config docs and the bad-URL hint say to percent-encode `/`, `?`, `#` and `%` in the read-only user's password, and the docs say which format `--config` takes.
+
 ## 0.1.3
 
 ### Patch Changes
